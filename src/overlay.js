@@ -16,11 +16,42 @@
   const NP_CENTER_X = 700;
   const NP_CENTER_W = 840;
 
-  const FONTS = {
-    'roboto-regular': { name: 'Roboto', valueScale: 1 },
-    // KANALI shrinks Orbitron numbers by 50/160 so they fit the same space; we do the same.
-    'orbitron-regular': { name: 'Orbitron', valueScale: 1 - 50 / 160 }
+  // Fonts built into the cooler's firmware, found by probing it: an unknown name draws nothing.
+  // Ids are what the cooler expects: <family>-<weight>[-italic], with "<family>-italic" for regular italic.
+  const WEIGHTS = {
+    thin: { name: 'Thin', css: 100 },
+    extralight: { name: 'ExtraLight', css: 200 },
+    light: { name: 'Light', css: 300 },
+    regular: { name: 'Regular', css: 400 },
+    medium: { name: 'Medium', css: 500 },
+    semibold: { name: 'SemiBold', css: 600 },
+    bold: { name: 'Bold', css: 700 },
+    extrabold: { name: 'ExtraBold', css: 800 },
+    black: { name: 'Black', css: 900 }
   };
+  const ALL_WEIGHTS = Object.keys(WEIGHTS);
+  const FAMILIES = {
+    roboto: { name: 'Roboto', weights: ALL_WEIGHTS, italic: ALL_WEIGHTS, chars: 0.55, css: { family: 'Roboto Cooler', stretch: '100%' } },
+    'roboto-condensed': { name: 'Roboto Condensed', weights: ALL_WEIGHTS, italic: ['regular', 'bold'], chars: 0.45, css: { family: 'Roboto Cooler', stretch: '75%' } },
+    'roboto-semicondensed': { name: 'Roboto SemiCondensed', weights: ['regular'], italic: [], chars: 0.5, css: { family: 'Roboto Cooler', stretch: '87.5%' } },
+    // KANALI shrinks Orbitron numbers by 50/160 so they fit the same space; we do the same.
+    orbitron: { name: 'Orbitron', weights: ['regular', 'medium', 'bold', 'black'], italic: [], chars: 0.78, valueScale: 1 - 50 / 160, css: { family: 'Orbitron Cooler', stretch: '100%' } }
+  };
+  const fontId = (family, weight, italic) => (italic && weight === 'regular' ? `${family}-italic` : `${family}-${weight}${italic ? '-italic' : ''}`);
+  const FONTS = {};
+  for (const [family, f] of Object.entries(FAMILIES)) {
+    for (const weight of f.weights) {
+      for (const italic of f.italic.includes(weight) ? [false, true] : [false]) {
+        FONTS[fontId(family, weight, italic)] = {
+          family, weight, italic,
+          name: `${f.name} ${WEIGHTS[weight].name}${italic ? ' Italic' : ''}`.replace(' Regular Italic', ' Italic'),
+          valueScale: f.valueScale || 1,
+          chars: f.chars,
+          css: { fontFamily: `'${f.css.family}', 'Segoe UI', sans-serif`, fontWeight: WEIGHTS[weight].css, fontStyle: italic ? 'italic' : 'normal', fontStretch: f.css.stretch }
+        };
+      }
+    }
+  }
 
   const PRESETS = {
     columns: { name: 'Two columns', max: 8 },
@@ -136,7 +167,7 @@
   }
 
   // Roughly how many characters fit a width at a text size (Orbitron is wider than Roboto).
-  const charsFor = (widthPx, textSize, font) => Math.floor(widthPx / (textSize * (font === 'orbitron-regular' ? 0.78 : 0.55)));
+  const charsFor = (widthPx, textSize, font) => Math.floor(widthPx / (textSize * (FONTS[font]?.chars || 0.55)));
 
   /** Where the Now Playing line goes, in cooler pixels. */
   function npSlot(settings, st) {
@@ -268,7 +299,7 @@
   }
 
   const api = {
-    W, H, FONTS, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS,
+    W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS,
     style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

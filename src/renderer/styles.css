@@ -15,7 +15,7 @@
 }
 
 /* The two fonts the cooler can draw, bundled so the preview matches (SIL Open Font License). */
-@font-face { font-family: 'Roboto Cooler'; src: url('fonts/Roboto.ttf') format('truetype'); font-weight: 100 900; }
+@font-face { font-family: 'Roboto Cooler'; src: url('fonts/Roboto.ttf') format('truetype'); font-weight: 100 900; font-stretch: 75% 100%; font-style: normal; }
 @font-face { font-family: 'Orbitron Cooler'; src: url('fonts/Orbitron.ttf') format('truetype'); font-weight: 400 900; }
 
 * { box-sizing: border-box; }
@@ -288,10 +288,11 @@ button.ghost:disabled { opacity: 0.4; cursor: default; }
 .overlay-preview .ov-group { position: absolute; line-height: 1; font-variant-numeric: tabular-nums; white-space: pre; overflow: hidden; }
 .overlay-preview .ov-title { display: block; opacity: 0.85; margin-bottom: 0.2cqw; }
 .overlay-preview .ov-unit { margin-left: 0.3cqw; }
-.overlay-preview.f-roboto { font-family: 'Roboto Cooler', 'Segoe UI', sans-serif; }
-.overlay-preview.f-orbitron { font-family: 'Orbitron Cooler', 'Segoe UI', sans-serif; }
-.seg .f-roboto { font-family: 'Roboto Cooler', sans-serif; }
-.seg .f-orbitron { font-family: 'Orbitron Cooler', sans-serif; letter-spacing: 0.02em; }
+@font-face { font-family: 'Roboto Cooler'; src: url('fonts/Roboto-Italic.ttf') format('truetype'); font-weight: 100 900; font-stretch: 75% 100%; font-style: italic; }
+#ovFamily { min-width: 170px; }
+#ovWeight { min-width: 110px; }
+.check.disabled { opacity: 0.4; cursor: default; }
+.check.disabled input { cursor: default; }
 
 .style-grid { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin-top: 14px; }
 .style-cell { display: flex; align-items: center; gap: 10px; }
@@ -376,7 +377,7 @@ button.ghost.icon svg { width: 14px; height: 14px; fill: currentColor; }
 /* CPU/GPU badges in the preview: same placement and proportions as on the cooler (2240x1080) */
 .overlay-preview .badge-pill {
   position: absolute; top: 6.5%; color: #dcdcdc; white-space: pre; line-height: 1.25;
-  font-family: 'Roboto Cooler', 'Segoe UI', sans-serif; /* the cooler always draws badges in Roboto */
+  font-family: 'Roboto Cooler', 'Segoe UI', sans-serif; font-weight: 400; font-style: normal; font-stretch: 100%; /* the cooler always draws badges in Roboto Regular */
   font-size: max(8px, 1.34cqw); padding: 0.15cqw 0; border-radius: 0.2cqw; max-width: 44%; overflow: hidden; text-overflow: ellipsis;
 }
 .overlay-preview .badge-pill.l { left: 3.1%; }

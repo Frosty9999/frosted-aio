@@ -578,12 +578,49 @@ function renderOverlayStyle(st) {
     const max = Overlay.PRESETS[v].max;
     save('overlay', { overlayStyle: { ...st, preset: v }, overlay: s.overlay.slice(0, max) });
   });
-  seg($('ovFont'), st.font, (v) => save('overlay', { overlayStyle: { ...st, font: v } }));
+  renderFontPicker(st);
   $('ovSize').value = st.size;
   $('ovSizeVal').textContent = `${st.size}%`;
   $('ovTitles').checked = st.titles;
   if (document.activeElement !== $('customText')) $('customText').value = s.customText || '';
 }
+
+// Font: family, weight and italic dropdowns. Only combinations the cooler has can be picked.
+const opt = (value, text, css) => {
+  const o = document.createElement('option');
+  o.value = value;
+  o.textContent = text;
+  if (css) Object.assign(o.style, css);
+  return o;
+};
+
+function renderFontPicker(st) {
+  const cur = Overlay.FONTS[st.font];
+  const fam = Overlay.FAMILIES[cur.family];
+  $('ovFamily').replaceChildren(...Object.entries(Overlay.FAMILIES).map(([id, f]) => opt(id, f.name, Overlay.FONTS[Overlay.fontId(id, 'regular', false)].css)));
+  $('ovFamily').value = cur.family;
+  Object.assign($('ovFamily').style, Overlay.FONTS[Overlay.fontId(cur.family, 'regular', false)].css);
+  $('ovWeight').replaceChildren(...fam.weights.map((w) => opt(w, Overlay.WEIGHTS[w].name, Overlay.FONTS[Overlay.fontId(cur.family, w, false)].css)));
+  $('ovWeight').value = cur.weight;
+  $('ovWeight').disabled = fam.weights.length < 2;
+  const canItalic = fam.italic.includes(cur.weight);
+  $('ovItalic').checked = cur.italic;
+  $('ovItalic').disabled = !canItalic;
+  $('ovItalicWrap').classList.toggle('disabled', !canItalic);
+  $('ovItalicWrap').title = canItalic ? '' : fam.italic.length ? `Italic is available in ${fam.italic.map((w) => Overlay.WEIGHTS[w].name).join(' and ')}` : `${fam.name} has no italic on the cooler`;
+}
+
+// Picks the closest font the cooler has: keep the weight if the family has it, else Regular; drop italic if missing.
+function pickFont(family, weight, italic) {
+  const fam = Overlay.FAMILIES[family];
+  const w = fam.weights.includes(weight) ? weight : 'regular';
+  const font = Overlay.fontId(family, w, italic && fam.italic.includes(w));
+  save('overlay', { overlayStyle: { ...Overlay.style(s.overlayStyle), font } });
+}
+const curFont = () => Overlay.FONTS[Overlay.style(s.overlayStyle).font];
+$('ovFamily').onchange = (e) => pickFont(e.target.value, curFont().weight, curFont().italic);
+$('ovWeight').onchange = (e) => pickFont(curFont().family, e.target.value, curFont().italic);
+$('ovItalic').onchange = (e) => pickFont(curFont().family, curFont().weight, e.target.checked);
 
 let sizeTimer;
 $('ovSize').oninput = (e) => {
@@ -715,7 +752,8 @@ document.querySelectorAll('[data-media]').forEach((b) => (b.onclick = () => api.
 function renderOverlayPreview(color = s.textColor) {
   const box = $('overlayPreview');
   const st = Overlay.style(s.overlayStyle);
-  box.className = `overlay-preview ${st.font === 'orbitron-regular' ? 'f-orbitron' : 'f-roboto'}`;
+  box.className = 'overlay-preview';
+  Object.assign(box.style, Overlay.FONTS[st.font].css);
   box.style.color = color;
   const stats = lastStats ? { ...PREVIEW_STATS, ...lastStats } : PREVIEW_STATS;
   const groups = Overlay.groups({ ...s, textColor: color }, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack() });

@@ -16,7 +16,7 @@ software is needed or included.
   - Full-screen video, or split screen with a separate image, GIF or video on each side.
   - Uploading converts your files to the cooler's format. Delete files stored on the cooler.
 - **Stats overlay:** up to 8 items, including temperatures, usage, clocks, power, RAM, network speed, disk,
-  fan %, clock, date and custom text. Choose a layout preset, Roboto or Orbitron font, size and any colour,
+  fan %, clock, date and custom text. Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
   plus CPU/GPU brand badges.
 - **Now Playing:** the song Windows' media controls report (Spotify, browsers and more), as a centred line at
   the top or bottom, with play/pause and skip buttons.
