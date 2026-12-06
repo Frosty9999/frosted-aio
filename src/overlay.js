@@ -103,8 +103,34 @@
         return { title: d.toLocaleDateString([], { weekday: 'long' }), value: d.toLocaleDateString([], { month: 'short', day: 'numeric' }), unit: '' };
       }
     },
-    'Custom Text': { short: 'Custom text', title: '', get: (_s, c) => ({ value: (c.customText || '').slice(0, 24) || ' ', unit: '' }) }
+    'Custom Text': { short: 'Custom text', title: '', get: (_s, c) => ({ value: (c.customText || '').slice(0, 24) || ' ', unit: '' }) },
+    // Frame rate of the game in front (PresentMon). The title names the program.
+    FPS: {
+      short: 'FPS',
+      title: 'FPS',
+      get: (s) => {
+        const f = s.fps || {};
+        return { title: f.app ? `FPS · ${String(f.app).slice(0, 18)}` : 'FPS', value: f.fps > 0 ? String(Math.round(f.fps)) : '--', unit: f.fps > 0 ? 'FPS' : '' };
+      }
+    },
+    'Frame Time': {
+      short: 'Frame time',
+      title: 'Frame Time',
+      get: (s) => ({ value: s.fps?.frameTime > 0 ? s.fps.frameTime.toFixed(1) : '--', unit: s.fps?.frameTime > 0 ? 'ms' : '' })
+    },
+    // Battery of a Bluetooth device (controller, headset, mouse). The title is the device's name.
+    Battery: {
+      short: 'Battery',
+      title: 'Battery',
+      get: (_s, c) => {
+        const b = c.battery;
+        return b ? { title: String(b.name).slice(0, 22), value: String(b.level), unit: '%' } : { title: 'Battery', value: '--', unit: '' };
+      }
+    }
   };
+  // Items whose title can change while showing (sent with the per-second text).
+  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery'];
+  const TEMP_ITEMS = { 'CPU Temperature': 'cpu', 'GPU Temperature': 'gpu' };
   const ITEM_ORDER = Object.keys(ITEMS);
 
   const style = (st = {}) => ({
@@ -113,6 +139,65 @@
     preset: PRESETS[st.preset] ? st.preset : 'columns',
     titles: st.titles !== false
   });
+
+  // ---------- temperature colours ----------
+  // CPU/GPU temperature values fade cool -> warm -> hot between two limits (°C), in STEPS steps so the
+  // cooler only needs a new layout when the colour really changes.
+  const TEMP_DEFAULTS = { enabled: false, cool: '#4fb3ff', warm: '#ffc247', hot: '#ff4d4d', low: 45, high: 85 };
+  const TEMP_STEPS = 8;
+  const tempOptions = (o) => ({ ...TEMP_DEFAULTS, ...(o || {}) });
+  const hexInt = (h, fallback) => {
+    const n = parseInt(String(h || '').replace('#', ''), 16);
+    return Number.isFinite(n) ? n : fallback;
+  };
+  function tempStep(c, o) {
+    const lo = Number(o.low) || 0;
+    const hi = Math.max(lo + 1, Number(o.high) || 0);
+    return Math.max(0, Math.min(TEMP_STEPS, Math.round(((Number(c) || 0) - lo) / (hi - lo) * TEMP_STEPS)));
+  }
+  function mix(a, b, t) {
+    const ch = (n, sh) => (n >> sh) & 255;
+    const m = (sh) => Math.round(ch(a, sh) + (ch(b, sh) - ch(a, sh)) * t) << sh;
+    return m(16) | m(8) | m(0);
+  }
+  function stepColor(step, o) {
+    const f = step / TEMP_STEPS;
+    const cool = hexInt(o.cool, 0x4fb3ff);
+    const warm = hexInt(o.warm, 0xffc247);
+    const hot = hexInt(o.hot, 0xff4d4d);
+    return f <= 0.5 ? mix(cool, warm, f * 2) : mix(warm, hot, (f - 0.5) * 2);
+  }
+  // ctx.tempSteps (from main, with hysteresis) wins over the raw reading so colours don't flicker.
+  function tempColors(settings, stats, ctx) {
+    const o = tempOptions(settings.tempColors);
+    if (!o.enabled) return null;
+    const out = {};
+    for (const k of ['cpu', 'gpu']) out[k] = stepColor(ctx?.tempSteps?.[k] ?? tempStep(stats?.[k]?.temperature, o), o);
+    return out;
+  }
+
+  // ---------- overlay pages ----------
+  // Page 1 is settings.overlay; overlayPages.pages holds the extra pages, shown in turn every N seconds.
+  const PAGES_DEFAULTS = { enabled: false, seconds: 10, pages: [] };
+  const pagesOptions = (o) => {
+    const p = { ...PAGES_DEFAULTS, ...(o || {}) };
+    p.pages = (Array.isArray(p.pages) ? p.pages : []).filter(Array.isArray).slice(0, 4);
+    p.seconds = Math.max(3, Math.min(120, Number(p.seconds) || 10));
+    return p;
+  };
+  /** Every page's item list, page 1 first. */
+  const allPages = (settings) => [settings.overlay || [], ...pagesOptions(settings.overlayPages).pages];
+  /** How many pages rotate (1 when pages are off). */
+  const pageCount = (settings) => {
+    const p = pagesOptions(settings.overlayPages);
+    return p.enabled ? 1 + p.pages.length : 1;
+  };
+  /** The settings with page `index` as the overlay. */
+  const withPage = (settings, index) => {
+    const n = pageCount(settings);
+    const i = ((Number(index) || 0) % n + n) % n;
+    return i === 0 ? settings : { ...settings, overlay: allPages(settings)[i] };
+  };
 
   // ---------- Now Playing ----------
 
@@ -261,26 +346,31 @@
     const sz = sizes(st);
     const color = parseInt(String(settings.textColor || '#dcdcdc').replace('#', ''), 16) || 0xdcdcdc;
     const list = visibleItems(settings.overlay, st);
+    const heat = tempColors(settings, stats, ctx);
     const statGroups = list.map((name, i) => {
       const id = ids(i);
       const pos = slot(i, list.length, st);
       const v = read(name, stats, ctx);
-      const label = (labelId, text, textSize, line) => ({ labelId, gapLeft: 0, line, textColor: color, text, textSize, textFont: st.font });
+      const valueColor = heat && TEMP_ITEMS[name] ? heat[TEMP_ITEMS[name]] : color;
+      const label = (labelId, text, textSize, line, textColor = color) => ({ labelId, gapLeft: 0, line, textColor, text, textSize, textFont: st.font });
       const labels = [];
       if (st.titles && v.title) labels.push(label(id.title, v.title, sz.title, 1));
-      labels.push(label(id.value, v.value, sz.value, 0));
-      labels.push(label(id.unit, v.unit || ' ', sz.unit, 0)); // always present so units can change live (KB/s -> MB/s)
+      labels.push(label(id.value, v.value, sz.value, 0, valueColor));
+      labels.push(label(id.unit, v.unit || ' ', sz.unit, 0, valueColor)); // always present so units can change live (KB/s -> MB/s)
       return { groupId: id.groupId, groupX: pos.x, groupY: pos.y, groupWidth: pos.width, groupHeight: sz.value, textAlign: pos.align, lineGap: -10, labels };
     });
     return [...statGroups, ...npGroups(settings, ctx, color, st.font)];
   }
 
   /** Changes when the overlay's layout (not just its text) must be re-sent to the cooler. */
-  function layoutKey(settings, ctx) {
+  function layoutKey(settings, ctx, stats) {
     const np = ctx.nowPlaying;
     const visible = npVisible(settings, np);
     const o = npOptions(settings.nowPlaying);
-    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0]);
+    const st = style(settings.overlayStyle);
+    const items = visibleItems(settings.overlay, st);
+    const heat = items.some((n) => TEMP_ITEMS[n]) ? tempColors(settings, stats, ctx) : null;
+    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat]);
   }
 
   /** Per-second text updates for CMD_Update_UIItemText. */
@@ -293,13 +383,14 @@
         { labelId: id.value, text: v.value },
         { labelId: id.unit, text: v.unit || ' ' }
       ];
-      if (st.titles && (name === 'Clock' || name === 'Date')) labelTexts.push({ labelId: id.title, text: v.title });
+      if (st.titles && LIVE_TITLES.includes(name)) labelTexts.push({ labelId: id.title, text: v.title });
       return { groupId: id.groupId, labelTexts };
     }).concat(npUpdates(settings, ctx));
   }
 
   const api = {
-    W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS,
+    W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
+    tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
     style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

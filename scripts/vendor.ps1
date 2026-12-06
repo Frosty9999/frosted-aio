@@ -86,4 +86,25 @@ Get-Package 'LibreHardwareMonitorLib' '0.9.6'
 $licences | Sort-Object | Set-Content (Join-Path $sOut 'THIRD-PARTY-LICENSES.txt') -Encoding utf8
 $missing = $keep | Where-Object { -not (Test-Path (Join-Path $sOut "$_.dll")) }
 if ($missing) { throw "Missing sensor DLLs: $($missing -join ', ')" }
+# ---------- PresentMon (MIT) ----------
+$pmVer = '2.6.0'
+$pmOut = Join-Path $vendor 'presentmon'
+New-Item -ItemType Directory -Force $pmOut | Out-Null
+$pmExe = Join-Path $work "PresentMon-$pmVer-x64.exe"
+Write-Host "Downloading PresentMon $pmVer ..."
+Invoke-WebRequest "https://github.com/GameTechDev/PresentMon/releases/download/v$pmVer/PresentMon-$pmVer-x64.exe" -OutFile $pmExe -UseBasicParsing
+$hash = (Get-FileHash $pmExe -Algorithm SHA256).Hash.ToLower()
+if ($hash -ne 'b2a706bc6ad475749e3b7e3409263aa1e6906d45bdcf993f6dbc0f660188f1af') { throw "PresentMon checksum mismatch: $hash" }
+Copy-Item $pmExe (Join-Path $pmOut 'frosted-presentmon.exe') -Force
+Invoke-WebRequest "https://raw.githubusercontent.com/GameTechDev/PresentMon/v$pmVer/LICENSE.txt" -OutFile (Join-Path $pmOut 'LICENSE-PresentMon.txt') -UseBasicParsing
+@"
+PresentMon $pmVer console application (frosted-presentmon.exe, renamed from PresentMon-$pmVer-x64.exe)
+
+Copyright (C) Intel Corporation. MIT licence, see LICENSE-PresentMon.txt.
+Source and releases: https://github.com/GameTechDev/PresentMon
+
+Frosted-AIO runs it as a separate process to measure the frame rate shown by the FPS overlay item.
+"@ | Set-Content (Join-Path $pmOut 'PRESENTMON-NOTICE.txt') -Encoding utf8
+Write-Host "  PresentMon $pmVer"
+
 Write-Host 'Done.'

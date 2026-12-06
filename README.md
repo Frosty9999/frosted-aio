@@ -16,11 +16,14 @@ software is needed or included.
   - Full-screen video, or split screen with a separate image, GIF or video on each side.
   - Uploading converts your files to the cooler's format. Delete files stored on the cooler.
 - **Stats overlay:** up to 8 items, including temperatures, usage, clocks, power, RAM, network speed, disk,
-  fan %, clock, date and custom text. Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
-  plus CPU/GPU brand badges.
+  fan %, clock, date, custom text, the game's FPS and frame time, and the battery of a Bluetooth controller or
+  headset. Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
+  plus CPU/GPU brand badges. Temperatures can fade from cool to hot colours, and up to 5 stat pages can take
+  turns on the screen.
 - **Now Playing:** the song Windows' media controls report (Spotify, browsers and more), as a centred line at
   the top or bottom, with play/pause and skip buttons.
-- **Fan curve:** drag the points, or set a fixed speed.
+- **Fan curve:** drag the points, or set a fixed speed. **Automatic tuning** loads the CPU, steps the fans down
+  and builds the quietest curve that keeps it under your target temperature.
 - **Profiles:** named setups of screen media, brightness, overlay, Now Playing and fan curve. Each can switch
   on automatically while a chosen game or program runs, and switches back when it closes.
 - **Temperature alerts:** a Windows notification, fans at 100% and red overlay text when the CPU or GPU stays
@@ -62,6 +65,8 @@ software is needed or included.
 | `src/updater.js` | Checks this repo's latest release and installs it. |
 | `src/backup.js` | Backup .zip files (via Windows' built-in .NET zip support) and safe restore. |
 | `src/profiles.js` | Profiles and the running-program check for auto-switching. |
+| `src/fps.js` | FPS counter (Intel PresentMon) and Bluetooth battery levels. |
+| `src/fantune.js` | Automatic fan-curve tuning. |
 | `src/remote.js`, `src/remote/` | The phone remote's web server and page. It only answers devices on the local network, and needs the PIN. |
 
 Connecting is three requests: `get_device_info`, `get_sys_config`, then `get_device_auth`, which the cooler
@@ -82,7 +87,7 @@ npm run vendor
 npm run dist
 ```
 
-- `npm run vendor` downloads FFmpeg 8.1 (BtbN GPL build) and LibreHardwareMonitorLib 0.9.6 into `vendor\`.
+- `npm run vendor` downloads FFmpeg 8.1 (BtbN GPL build), LibreHardwareMonitorLib 0.9.6 and PresentMon 2.6.0 into `vendor\`.
 - `npm run dist` builds `dist\Frosted-AIO-Setup-<version>.exe`. After editing `build/icon.svg`, run `npm run icon` to regenerate every icon size.
 - For development, `npm start` runs the app from source (as administrator, for sensors and the cooler).
 - `npm start -- --ui-test` runs the interface without touching the cooler, with sample data and throwaway settings.
@@ -99,5 +104,6 @@ npm run dist
 MIT, see [LICENSE](LICENSE). Bundled components keep their own licences:
 - FFmpeg: GPL-3.0
 - LibreHardwareMonitor: MPL-2.0
+- PresentMon: MIT (Intel)
 - qrcode-generator: MIT
 - Roboto and Orbitron fonts: OFL-1.1

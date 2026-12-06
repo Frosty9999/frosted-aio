@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 // What a profile remembers. Everything else (start at sign-in, night mode, alerts, updates...) is global.
-const PROFILE_KEYS = ['brightness', 'media', 'layout', 'splitLeft', 'splitRight', 'overlay', 'textColor', 'badges', 'overlayStyle', 'customText', 'nowPlaying', 'fan'];
+const PROFILE_KEYS = ['brightness', 'media', 'layout', 'splitLeft', 'splitRight', 'overlay', 'textColor', 'badges', 'overlayStyle', 'customText', 'nowPlaying', 'fan', 'tempColors', 'overlayPages'];
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const newId = () => crypto.randomBytes(4).toString('hex');

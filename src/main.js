@@ -12,6 +12,8 @@ const system = require('./system');
 const Profiles = require('./profiles');
 const Backup = require('./backup');
 const { RemoteServer, lanAddresses, newPin } = require('./remote');
+const { FpsMeter, batteryLevels } = require('./fps');
+const { FanTuner } = require('./fantune');
 const { ensureElevated, isElevated, log: launchLog } = require('./elevate');
 
 // --ui-test (development only): the full app with a throwaway settings folder and no cooler connection,
@@ -92,6 +94,12 @@ const DEFAULTS = {
   badges: { cpu: true, gpu: true }, // CPU/GPU name pills at the top of the screen, like KANALI
   overlayStyle: { font: 'roboto-regular', size: 100, preset: 'columns', titles: true },
   customText: 'My PC',
+  // CPU/GPU temperature values coloured from cool to hot (overlay.js).
+  tempColors: { ...Overlay.TEMP_DEFAULTS },
+  // Extra overlay pages shown in turn (page 1 is `overlay`).
+  overlayPages: { ...Overlay.PAGES_DEFAULTS },
+  // Battery overlay item: which Bluetooth device ('' = the one with the lowest charge).
+  battery: { device: '' },
   // Now Playing: the song Windows' media controls report, as a top line or a bottom bar (stat slots stay).
   nowPlaying: { ...Overlay.NP_DEFAULTS },
   // Night mode: dim (or turn off, brightness 0) the pump screen on a schedule and/or when the PC is idle.
@@ -160,11 +168,12 @@ function loadSettings(from) {
   settings = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
   // Grouped settings: fill in any options added since the file was saved.
-  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
+  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
   if (!['single', 'dual'].includes(settings.layout)) settings.layout = 'single';
+  settings.overlayPages = Overlay.pagesOptions(settings.overlayPages);
   // First start with profiles: today's settings become the "Default" profile.
   settings.profiles = Profiles.normalize(settings.profiles, settings);
   if (!settings.profiles.some((p) => p.id === settings.activeProfile)) settings.activeProfile = settings.profiles[0].id;
@@ -238,7 +247,7 @@ function userConfig() {
 
 // ---------- stats overlay (layout and items live in overlay.js, shared with the preview) ----------
 
-const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying });
+const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown() });
 
 // ---------- Now Playing helper ----------
 // A small PowerShell script (src/nowplaying.ps1) reads Windows' media controls and prints a JSON line per second.
@@ -247,7 +256,8 @@ const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText
 let nowPlaying = { playing: false, status: 'None' };
 let npProc = null;
 let npRetry = null;
-const npScript = () => path.join(__dirname, 'nowplaying.ps1').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+const unpackedScript = (name) => path.join(__dirname, name).replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+const npScript = () => unpackedScript('nowplaying.ps1');
 
 function startNowPlaying() {
   if (npProc || !settings.nowPlaying.enabled || quitting) return;
@@ -297,7 +307,105 @@ function mediaCommand(cmd) {
 
 // During a temperature alert (with "red text" on) the overlay is drawn in red.
 const ALERT_COLOR = '#ff4d4d';
-const overlaySettings = () => (alertActive().length && settings.alerts.redText ? { ...settings, textColor: ALERT_COLOR } : settings);
+// The page being shown (overlay pages), then red text during an alert (which also replaces the temperature colours).
+function overlaySettings() {
+  const s = Overlay.withPage(settings, pageIndex);
+  return alertActive().length && settings.alerts.redText ? { ...s, textColor: ALERT_COLOR, tempColors: { enabled: false } } : s;
+}
+
+// ---------- overlay pages ----------
+
+let pageIndex = 0;
+let pageTimer = null;
+function schedulePages() {
+  clearInterval(pageTimer);
+  pageTimer = null;
+  const n = Overlay.pageCount(settings);
+  if (pageIndex >= n) pageIndex = 0;
+  if (n < 2) return;
+  pageTimer = setInterval(() => {
+    pageIndex = (pageIndex + 1) % Overlay.pageCount(settings);
+    if (bridge?.device) appliers.overlay();
+    win?.webContents.send('page', pageIndex);
+  }, Overlay.pagesOptions(settings.overlayPages).seconds * 1000);
+}
+
+// ---------- temperature colour steps ----------
+// The colour moves to a new step only once the temperature is clearly past it, so it doesn't flicker
+// between two steps (each change re-sends the overlay layout).
+
+const tempSteps = { cpu: null, gpu: null };
+function updateTempSteps() {
+  const o = Overlay.tempOptions(settings.tempColors);
+  const lo = Number(o.low) || 0;
+  const hi = Math.max(lo + 1, Number(o.high) || 0);
+  for (const k of ['cpu', 'gpu']) {
+    const p = Math.max(0, Math.min(Overlay.TEMP_STEPS, ((Number(stats[k].temperature) || 0) - lo) / (hi - lo) * Overlay.TEMP_STEPS));
+    if (tempSteps[k] === null || Math.abs(p - tempSteps[k]) > 0.75) tempSteps[k] = Math.round(p);
+  }
+}
+
+// Programs/devices the overlay needs right now (any page).
+const overlayUses = (...names) => Overlay.allPages(settings).some((page) => page.some((n) => names.includes(n)));
+
+// ---------- FPS counter and battery levels (fps.js) ----------
+// Only run while an overlay page shows them (or the window asks for the device list).
+
+let fpsMeter = null;
+let batteries = []; // [{ name, level }]
+let batteryTimer = null;
+let batteryChecked = 0;
+
+function refreshBatteries() {
+  batteryChecked = Date.now();
+  if (uiTest) {
+    batteries = [{ name: 'Xbox Wireless Controller', level: 64 }, { name: 'WH-1000XM5', level: 35 }];
+    return Promise.resolve(batteries);
+  }
+  return batteryLevels().then((list) => {
+    batteries = list;
+    return list;
+  });
+}
+
+/** The battery the overlay shows: the chosen device, else the one with the lowest charge. */
+function batteryShown() {
+  if (!batteries.length) return null;
+  return batteries.find((b) => b.name === settings.battery?.device) || [...batteries].sort((a, b) => a.level - b.level)[0];
+}
+
+function updateHelpers() {
+  const wantFps = overlayUses('FPS', 'Frame Time') && !quitting;
+  if (wantFps && !uiTest) {
+    fpsMeter ||= new FpsMeter({ dir: vendorDir('presentmon'), script: unpackedScript('fps-foreground.ps1'), log });
+    if (!fpsMeter.running) log('fps: starting PresentMon');
+    fpsMeter.start();
+  } else if (fpsMeter?.running) {
+    log('fps: stopping PresentMon');
+    fpsMeter.stop();
+  }
+  const wantBattery = overlayUses('Battery') && !quitting;
+  if (wantBattery && !batteryTimer) {
+    refreshBatteries();
+    batteryTimer = setInterval(refreshBatteries, 60 * 1000);
+  } else if (!wantBattery && batteryTimer) {
+    clearInterval(batteryTimer);
+    batteryTimer = null;
+  }
+}
+
+// Anything that can change which items the overlay shows.
+function overlayChanged() {
+  tempSteps.cpu = tempSteps.gpu = null; // limits may have changed: recolour now
+  updateTempSteps();
+  schedulePages();
+  updateHelpers();
+}
+
+const fpsInfo = () => {
+  if (uiTest) return overlayUses('FPS', 'Frame Time') ? { fps: 141 + Math.round(Math.random() * 6), frameTime: 7, app: 'cs2' } : null;
+  return fpsMeter?.current || null;
+};
 
 function runConfig() {
   const labelGroups = Overlay.groups(overlaySettings(), overlayStats(), overlayCtx());
@@ -305,7 +413,7 @@ function runConfig() {
   return { labelGroups };
 }
 
-const overlayStats = () => ({ ...stats, fanPower: lastFanPower ?? 0 });
+const overlayStats = () => ({ ...stats, fanPower: lastFanPower ?? 0, fps: fpsInfo() });
 
 // ---------- CPU / GPU badges ----------
 // The hardware-name pills KANALI drew at the top of the screen: white text on a horizontal gradient in
@@ -371,7 +479,8 @@ function detectHardwareNames() {
   });
 }
 
-const labelUpdates = () => Overlay.updates(settings, overlayStats(), overlayCtx());
+const labelUpdates = () => Overlay.updates(overlaySettings(), overlayStats(), overlayCtx());
+const currentLayoutKey = () => Overlay.layoutKey(overlaySettings(), overlayCtx(), overlayStats());
 
 // ---------- fan ----------
 
@@ -386,7 +495,7 @@ function curveAt(points, t) {
 }
 
 function applyFan(force = false) {
-  if (!bridge?.device) return;
+  if (!bridge?.device || fanTuner?.active) return; // the tuner drives the fans while it runs
   let p;
   if (fanBoost || (settings.alerts.fanBoost && alertActive().length)) {
     p = 100; // fan boost (hotkey/tray/phone) or a temperature alert
@@ -409,6 +518,30 @@ function applyFan(force = false) {
   }
 }
 
+// ---------- automatic fan-curve tuning (fantune.js) ----------
+
+let fanTuner = null;
+
+function startFanTune(opts) {
+  if (fanTuner?.active) return fanTuner.state;
+  if (!uiTest && !bridge?.device) throw new Error('Connect the cooler first.');
+  if (!uiTest && !haveTemp) throw new Error('No CPU temperature reading yet (is PawnIO installed?).');
+  fanTuner = new FanTuner({
+    setFan: (p) => {
+      bridge?.device && bridge.setFanPower(p);
+      lastFanPower = p;
+    },
+    getTemp: () => stats.cpu.temperature,
+    log,
+    timing: uiTest ? { idle: 3, min: 4, max: 8, window: 3 } : undefined,
+    onUpdate: (state, final) => {
+      win?.webContents.send('fantune', state);
+      if (final) applyFan(true); // back to the user's own curve
+    }
+  });
+  return fanTuner.start(opts);
+}
+
 // ---------- device push ----------
 
 // Only send screen settings once there's something to show, so we never blank or confuse the cooler.
@@ -417,7 +550,7 @@ const screenReady = () => (settings.layout === 'dual' ? !!(settings.splitLeft ||
 const appliers = {
   screen: () => screenReady() && bridge.setUserConfig(userConfig()),
   overlay: () => {
-    lastLayoutKey = Overlay.layoutKey(settings, overlayCtx());
+    lastLayoutKey = currentLayoutKey();
     bridge.setRunConfig(runConfig());
   },
   fan: () => applyFan(true),
@@ -471,7 +604,8 @@ async function tick() {
   }
   if (bridge?.device) {
     // Now Playing appearing/disappearing changes the layout (bar, compact rows): re-send it. Otherwise just text.
-    const key = Overlay.layoutKey(settings, overlayCtx());
+    updateTempSteps();
+    const key = currentLayoutKey();
     if (key !== lastLayoutKey) {
       lastLayoutKey = key;
       bridge.setRunConfig(runConfig());
@@ -494,7 +628,10 @@ async function tick() {
   win?.webContents.send('stats', liveStats());
 }
 
-const liveStats = () => ({ ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost });
+const liveStats = () => ({
+  ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost,
+  fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: pageIndex, tempSteps, fanTune: fanTuner?.state || null
+});
 
 let lastLayoutKey = null;
 
@@ -533,7 +670,7 @@ function checkAlerts() {
     }
   }
   if (alertActive().join() !== before && bridge?.device) {
-    bridge.setRunConfig(runConfig()); // red text on/off
+    appliers.overlay(); // red text on/off
     applyFan(true);
   }
 }
@@ -742,7 +879,10 @@ async function connect() {
     setStatus('connected', `${d.productName} · ${d.sn}`);
     pushAll();
   });
-  bridge.on('offline', () => setStatus('connecting', 'The cooler went offline. Waiting for it to come back…'));
+  bridge.on('offline', () => {
+    fanTuner?.abort('disconnected');
+    setStatus('connecting', 'The cooler went offline. Waiting for it to come back…');
+  });
   bridge.on('lost', (why) => setStatus('error', `${why} Click Retry.`));
   bridge.on('coolerStatus', (c) => {
     if (c.fansSpeed <= 3700) stats.cooler.fansSpeed = c.fansSpeed;
@@ -1072,6 +1212,7 @@ function changeSettings(section, patch, { notify = false } = {}) {
   else if (section === 'night' && bridge?.device) applyNight();
   else if (bridge?.device && appliers[section]) appliers[section]();
   if (section === 'profiles') scheduleAutoSwitch();
+  overlayChanged();
   buildTrayMenu();
   if (notify) win?.webContents.send('settings', settings);
   return settings;
@@ -1102,6 +1243,7 @@ function activateProfile(id, how = 'manual') {
     applyFan(true);
   }
   if (settings.nowPlaying?.enabled !== prevNp) applyNowPlayingSetting();
+  overlayChanged();
   win?.webContents.send('settings', settings);
   buildTrayMenu();
   if (settings.profileToasts && how !== 'manual') {
@@ -1326,6 +1468,15 @@ function remoteInfo() {
 }
 
 ipcMain.handle('remote:info', () => remoteInfo());
+ipcMain.handle('fantune:start', (_e, opts) => startFanTune(opts));
+ipcMain.handle('fantune:stop', () => fanTuner?.abort('stopped'));
+ipcMain.handle('fantune:state', () => fanTuner?.state || null);
+ipcMain.handle('fantune:apply', () => {
+  const curve = fanTuner?.state?.curve?.points;
+  if (!curve || fanTuner.state.phase !== 'done') throw new Error('Run the test first.');
+  return changeSettings('fan', { fan: { ...settings.fan, mode: 'Smart Mode', smartMode: curve } }, { notify: true });
+});
+ipcMain.handle('battery:list', async () => (Date.now() - batteryChecked > 15000 ? refreshBatteries() : batteries));
 ipcMain.handle('remote:newPin', async () => {
   settings.remote = { ...settings.remote, pin: newPin() };
   saveSettings();
@@ -1510,6 +1661,7 @@ ipcMain.handle('backup:restore', async () => {
     applyNowPlayingSetting();
     registerHotkeys();
     scheduleAutoSwitch();
+    overlayChanged();
     applyRemote();
     scheduleUpdateChecks();
     for (const m of deviceMedia) m.thumb = thumbFor(m.fileName);
@@ -1609,6 +1761,7 @@ app.whenReady().then(() => {
   scheduleUpdateChecks();
   registerHotkeys();
   scheduleAutoSwitch();
+  overlayChanged();
   if (settings.remote.enabled) applyRemote();
   if (uiTest) {
     // Feed the page sample stats every second, like a connected cooler would.
@@ -1620,6 +1773,12 @@ app.whenReady().then(() => {
         network: { down: 1.5e6, up: 2e5 }
       });
       if (process.env.FROSTED_HOT) stats.cpu.temperature = Number(process.env.FROSTED_HOT); // try the alerts
+      if (fanTuner?.active) {
+        // Pretend cooler: hotter under the tuner's load, cooler with faster fans.
+        const load = fanTuner.state.phase === 'step' ? 1 : 0;
+        stats.cpu.temperature = Math.round((38 + load * (62 - 0.3 * (lastFanPower ?? 100)) + Math.random() * 0.6) * 10) / 10;
+      }
+      updateTempSteps();
       haveTemp = true;
       checkAlerts();
       win?.webContents.send('stats', { ...liveStats(), fanPower: 40 });
@@ -1636,6 +1795,8 @@ app.on('before-quit', () => {
   quitting = true;
   remote.stop();
   stopNowPlaying();
+  fpsMeter?.stop();
+  fanTuner?.abort('quit');
   try {
     disconnect();
   } catch {

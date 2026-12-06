@@ -45,5 +45,12 @@ contextBridge.exposeInMainWorld('kanali', {
   createBackup: (includeMedia) => ipcRenderer.invoke('backup:create', includeMedia),
   restoreBackup: () => ipcRenderer.invoke('backup:restore'),
   showBackup: (file) => ipcRenderer.invoke('backup:show', file),
-  onBackup: (cb) => ipcRenderer.on('backup', (_e, b) => cb(b))
+  onBackup: (cb) => ipcRenderer.on('backup', (_e, b) => cb(b)),
+  batteryList: () => ipcRenderer.invoke('battery:list'),
+  onPage: (cb) => ipcRenderer.on('page', (_e, i) => cb(i)),
+  startFanTune: (opts) => ipcRenderer.invoke('fantune:start', opts),
+  stopFanTune: () => ipcRenderer.invoke('fantune:stop'),
+  fanTuneState: () => ipcRenderer.invoke('fantune:state'),
+  applyFanTune: () => ipcRenderer.invoke('fantune:apply'),
+  onFanTune: (cb) => ipcRenderer.on('fantune', (_e, s) => cb(s))
 });

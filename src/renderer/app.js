@@ -126,7 +126,71 @@ api.onStats((st) => {
   }
   showNight(st.night);
   showAlerts(st);
+  if (s && (st.page ?? 0) !== livePage) {
+    livePage = st.page ?? 0;
+    renderPages();
+  }
+  if (s) $('fpsHint').textContent = st.fpsError ? `FPS counter: ${st.fpsError}` : st.fps ? `Measuring ${st.fps.app}: ${Math.round(st.fps.fps)} FPS.` : 'The frame rate of the game or program in front, measured with Intel PresentMon. Shows -- until a game is running.';
 });
+let livePage = 0;
+
+// ---------- automatic fan-curve tuning ----------
+
+function showFanTune(t) {
+  const running = !!t && ['idle', 'step'].includes(t.phase);
+  $('tuneStart').hidden = running;
+  $('tuneStop').hidden = !running;
+  $('tuneTarget').disabled = running;
+  $('tuneMin').disabled = running;
+  $('tuneRun').hidden = !running;
+  $('tuneErr').hidden = true;
+  if (!t) {
+    $('tuneResults').hidden = true;
+    $('tuneDone').hidden = true;
+    return;
+  }
+  if (running) {
+    const stepNo = t.phase === 'idle' ? 0 : t.step + 1;
+    $('tuneMsg').textContent = t.phase === 'idle' ? t.message : `Step ${stepNo} of ${t.steps.length}: ${t.message}`;
+    const mins = Math.floor((t.elapsed || 0) / 60);
+    $('tuneNow').textContent = `${t.temp ? `CPU ${Math.round(t.temp)} °C · ` : ''}${mins}:${String((t.elapsed || 0) % 60).padStart(2, '0')}`;
+    const done = t.phase === 'idle' ? 0 : (t.step + (t.progress || 0)) / t.steps.length;
+    $('tuneBar').style.width = `${Math.round(done * 100)}%`;
+  }
+  $('tuneResults').hidden = !t.results?.length;
+  $('tuneResults').replaceChildren(...(t.results || []).map((r) => {
+    const el = document.createElement('span');
+    el.textContent = `${r.fan}% → ${r.hot ? '≥ ' : ''}${Math.round(r.temp)} °C`;
+    el.className = r.hot || r.temp > t.target - 2 ? 'hot' : 'ok';
+    return el;
+  }));
+  const finished = t.phase === 'done' && t.curve;
+  $('tuneDone').hidden = !finished && t.phase !== 'aborted';
+  $('tuneApply').hidden = !finished;
+  if (finished) {
+    const fan = t.curve.workFan;
+    $('tuneSummary').textContent = fan >= 100
+      ? `Even 100% doesn't keep a full load under ${t.target} °C. The curve runs the fans at full speed from ${t.target - 3} °C. ${t.message}`
+      : `Full load stays under ${t.target} °C with the fans at about ${fan}%. The new curve is quiet up to ${t.curve.points[1][0]} °C, reaches ${fan}% at ${t.target - 3} °C and 100% at ${t.curve.points[6][0]} °C. ${t.message}`;
+  } else if (t.phase === 'aborted') $('tuneSummary').textContent = `${t.message} Your own fan curve is back in control.`;
+}
+$('tuneStart').onclick = async () => {
+  try {
+    showFanTune(await api.startFanTune({ target: Number($('tuneTarget').value), minFan: Number($('tuneMin').value) }));
+  } catch (e) {
+    $('tuneErr').hidden = false;
+    $('tuneErr').textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+  }
+};
+$('tuneStop').onclick = () => api.stopFanTune();
+$('tuneApply').onclick = async () => {
+  s = await api.applyFanTune();
+  render();
+  $('tuneApply').hidden = true;
+  $('tuneSummary').textContent = 'Saved as your fan curve (Curve mode). You can still drag the points.';
+};
+api.onFanTune?.(showFanTune);
+api.fanTuneState?.().then(showFanTune);
 
 // ---------- night mode ----------
 
@@ -540,10 +604,127 @@ const PRESET_HINTS = {
   row: 'Up to 4 stats across the bottom, left to right.'
 };
 
+// Stat pages: page 0 is s.overlay, the rest are s.overlayPages.pages. editPage is the one being edited.
+let editPage = 0;
+const pagesOpt = () => Overlay.pagesOptions(s.overlayPages);
+const pageItems = (i) => (i === 0 ? s.overlay : pagesOpt().pages[i - 1] || []);
+function savePage(i, items) {
+  if (i === 0) return save('overlay', { overlay: items });
+  const p = pagesOpt();
+  const pages = p.pages.map((x, k) => (k === i - 1 ? items : x));
+  return save('overlay', { overlayPages: { ...p, pages } });
+}
+const usedAnywhere = (...names) => Overlay.allPages(s).some((pg) => pg.some((n) => names.includes(n)));
+
+function renderPages() {
+  const p = pagesOpt();
+  if (editPage > p.pages.length) editPage = 0;
+  $('pagesOn').checked = p.enabled;
+  $('pagesEvery').hidden = !p.enabled;
+  $('pagesSeconds').value = String(p.seconds);
+  if (!p.enabled) editPage = 0;
+  const live = lastStats?.page ?? 0;
+  const tabs = !p.enabled ? [] : [...Array(1 + p.pages.length).keys()].map((i) => {
+    const b = document.createElement('button');
+    b.className = 'page-tab' + (i === editPage ? ' on' : '');
+    b.title = i === live ? 'On the pump screen now' : '';
+    if (i === live && p.pages.length) {
+      const dot = document.createElement('span');
+      dot.className = 'live';
+      b.append(dot);
+    }
+    b.append(`Page ${i + 1}`);
+    if (i > 0) {
+      const x = document.createElement('span');
+      x.className = 'x';
+      x.textContent = '×';
+      x.title = 'Remove this page';
+      x.onclick = (e) => {
+        e.stopPropagation();
+        if (editPage >= i) editPage = Math.max(0, editPage - 1);
+        save('overlay', { overlayPages: { ...p, pages: p.pages.filter((_, k) => k !== i - 1) } });
+      };
+      b.append(x);
+    }
+    b.onclick = () => {
+      editPage = i;
+      renderOverlay();
+    };
+    return b;
+  });
+  if (p.enabled && p.pages.length < 4) {
+    const add = document.createElement('button');
+    add.className = 'page-tab';
+    add.textContent = '+ Add page';
+    add.onclick = () => {
+      editPage = p.pages.length + 1;
+      save('overlay', { overlayPages: { ...p, pages: [...p.pages, ['GPU Temperature', 'GPU Usage', 'FPS', 'Frame Time']] } });
+    };
+    tabs.push(add);
+  }
+  $('pageTabs').replaceChildren(...tabs);
+  $('pickerTitle').textContent = p.enabled ? `Stats on page ${editPage + 1}` : 'Stats to show';
+}
+$('pagesOn').onchange = (e) => {
+  const p = pagesOpt();
+  // Turning pages on for the first time adds a second page to fill in.
+  const pages = e.target.checked && !p.pages.length ? [['GPU Temperature', 'GPU Usage', 'FPS', 'Frame Time']] : p.pages;
+  if (e.target.checked && !p.pages.length) editPage = 1;
+  save('overlay', { overlayPages: { ...p, enabled: e.target.checked, pages } });
+};
+$('pagesSeconds').onchange = (e) => save('overlay', { overlayPages: { ...pagesOpt(), seconds: Number(e.target.value) } });
+
+// Temperature colours: cool / warm / hot and the two limits (°C).
+function renderTempColors() {
+  const o = Overlay.tempOptions(s.tempColors);
+  $('tcOn').checked = o.enabled;
+  $('tcScale').classList.toggle('off', !o.enabled);
+  for (const k of ['cool', 'warm', 'hot']) {
+    const id = 'tc' + k[0].toUpperCase() + k.slice(1);
+    $(id).value = o[k];
+    $(id).parentElement.style.background = o[k];
+  }
+  $('tcBar').style.background = `linear-gradient(90deg, ${o.cool}, ${o.warm})`;
+  $('tcBar2').style.background = `linear-gradient(90deg, ${o.warm}, ${o.hot})`;
+  if (document.activeElement !== $('tcLow')) $('tcLow').value = o.low;
+  if (document.activeElement !== $('tcHigh')) $('tcHigh').value = o.high;
+}
+const saveTc = (patch) => save('overlay', { tempColors: { ...Overlay.tempOptions(s.tempColors), ...patch } });
+$('tcOn').onchange = (e) => saveTc({ enabled: e.target.checked });
+for (const k of ['cool', 'warm', 'hot']) $('tc' + k[0].toUpperCase() + k.slice(1)).onchange = (e) => saveTc({ [k]: e.target.value.toLowerCase() });
+$('tcLow').onchange = (e) => {
+  const o = Overlay.tempOptions(s.tempColors);
+  const v = Math.max(20, Math.min(Number(o.high) - 5, Math.round(Number(e.target.value) || o.low)));
+  saveTc({ low: v });
+};
+$('tcHigh').onchange = (e) => {
+  const o = Overlay.tempOptions(s.tempColors);
+  const v = Math.max(Number(o.low) + 5, Math.min(110, Math.round(Number(e.target.value) || o.high)));
+  saveTc({ high: v });
+};
+
+// Battery device picker (Bluetooth devices Windows reports a battery level for).
+let batteryList = [];
+async function loadBatteries() {
+  batteryList = (await api.batteryList?.()) || [];
+  renderBattery();
+}
+function renderBattery() {
+  const cur = s.battery?.device || '';
+  const opts = [opt('', 'Lowest battery')];
+  for (const b of batteryList) opts.push(opt(b.name, `${b.name} (${b.level}%)`));
+  if (cur && !batteryList.some((b) => b.name === cur)) opts.push(opt(cur, `${cur} (not connected)`));
+  $('batteryDevice').replaceChildren(...opts);
+  $('batteryDevice').value = cur;
+  $('batteryHint').textContent = batteryList.length ? '' : 'No connected Bluetooth device reports a battery level.';
+}
+$('batteryDevice').onchange = (e) => save('battery', { battery: { device: e.target.value } });
+
 function renderOverlay() {
   const st = Overlay.style(s.overlayStyle);
   const max = Overlay.PRESETS[st.preset].max;
-  const shown = s.overlay.filter((n) => Overlay.ITEMS[n]).slice(0, max);
+  renderPages();
+  const shown = pageItems(editPage).filter((n) => Overlay.ITEMS[n]).slice(0, max);
   $('overlay').replaceChildren(
     ...OVERLAY_ITEMS.map((name) => {
       const b = document.createElement('button');
@@ -559,13 +740,19 @@ function renderOverlay() {
       b.title = name;
       b.className = on ? 'on' : '';
       b.disabled = !on && shown.length >= max;
-      b.onclick = () => save('overlay', { overlay: on ? shown.filter((x) => x !== name) : [...shown, name] });
+      b.onclick = () => savePage(editPage, on ? shown.filter((x) => x !== name) : [...shown, name]);
       return b;
     })
   );
   $('overlayCount').textContent = `${shown.length} / ${max}`;
   $('overlayHint').textContent = PRESET_HINTS[st.preset];
-  $('customTextCell').hidden = !shown.includes('Custom Text');
+  $('customTextCell').hidden = !usedAnywhere('Custom Text');
+  const wasHidden = $('batteryCell').hidden;
+  $('batteryCell').hidden = !usedAnywhere('Battery');
+  if (wasHidden && !$('batteryCell').hidden) loadBatteries();
+  else renderBattery();
+  $('fpsCell').hidden = !usedAnywhere('FPS', 'Frame Time');
+  renderTempColors();
   renderBadgeToggles();
   renderNowPlayingPanel();
   renderOverlayStyle(st);
@@ -576,7 +763,8 @@ function renderOverlayStyle(st) {
   seg($('ovPreset'), st.preset, (v) => {
     // Switching to a 4-item layout keeps the first 4 picks.
     const max = Overlay.PRESETS[v].max;
-    save('overlay', { overlayStyle: { ...st, preset: v }, overlay: s.overlay.slice(0, max) });
+    const p = pagesOpt();
+    save('overlay', { overlayStyle: { ...st, preset: v }, overlay: s.overlay.slice(0, max), overlayPages: { ...p, pages: p.pages.map((x) => x.slice(0, max)) } });
   });
   renderFontPicker(st);
   $('ovSize').value = st.size;
@@ -648,7 +836,8 @@ const PREVIEW_STATS = {
   network: { down: 3.4 * 1024 * 1024, up: 180 * 1024 },
   disk: { load: 63 },
   cooler: { fansSpeed: 0, pumpSpeed: 0 },
-  fanPower: 38
+  fanPower: 38,
+  fps: { fps: 144, frameTime: 6.9, app: 'cs2' }
 };
 
 // ---------- CPU / GPU badges ----------
@@ -756,7 +945,10 @@ function renderOverlayPreview(color = s.textColor) {
   Object.assign(box.style, Overlay.FONTS[st.font].css);
   box.style.color = color;
   const stats = lastStats ? { ...PREVIEW_STATS, ...lastStats } : PREVIEW_STATS;
-  const groups = Overlay.groups({ ...s, textColor: color }, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack() });
+  const shownSettings = { ...Overlay.withPage({ ...s, overlayPages: { ...pagesOpt(), enabled: true } }, editPage), textColor: color };
+  if (lastStats?.alerts?.length && s.alerts?.redText) shownSettings.tempColors = { enabled: false };
+  const battery = lastStats ? lastStats.battery : { name: 'Xbox Wireless Controller', level: 64 };
+  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps });
   const pct = (px, total) => `${(px / total) * 100}%`;
   const cq = (px) => `${(px / Overlay.W) * 100}cqw`;
   box.replaceChildren(
@@ -774,6 +966,7 @@ function renderOverlayPreview(color = s.textColor) {
         t.className = 'ov-title';
         t.style.fontSize = cq(l.textSize);
         t.textContent = l.text;
+        t.style.color = hexOf(l.textColor);
         d.append(t);
       }
       byLine(0).forEach((l, k) => {
@@ -781,12 +974,15 @@ function renderOverlayPreview(color = s.textColor) {
         span.className = k ? 'ov-unit' : 'ov-value';
         span.style.fontSize = cq(l.textSize);
         span.textContent = l.text;
+        span.style.color = hexOf(l.textColor);
         d.append(span);
       });
       return d;
     })
   );
 }
+
+const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice(-6);
 
 // '#abc' or 'abc' or '#aabbcc' -> '#aabbcc'; anything else -> null
 function normalizeHex(v) {

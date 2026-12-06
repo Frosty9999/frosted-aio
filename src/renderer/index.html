@@ -162,6 +162,20 @@
               </label>
               <input type="text" class="hex" id="hexColor" maxlength="7" spellcheck="false" aria-label="Hex color" />
             </div>
+            <div class="color-row temp-row">
+              <label class="check"><input type="checkbox" id="tcOn" /><span>Color temperatures by heat</span></label>
+              <div class="temp-scale" id="tcScale">
+                <label class="mini-swatch" title="Cool"><input type="color" id="tcCool" /></label>
+                <span class="hint inline">up to</span>
+                <input type="number" class="num" id="tcLow" min="20" max="90" aria-label="Cool up to (°C)" /><span class="hint inline">°C</span>
+                <span class="temp-bar" id="tcBar"></span>
+                <label class="mini-swatch" title="Warm"><input type="color" id="tcWarm" /></label>
+                <span class="temp-bar" id="tcBar2"></span>
+                <label class="mini-swatch" title="Hot"><input type="color" id="tcHot" /></label>
+                <span class="hint inline">from</span>
+                <input type="number" class="num" id="tcHigh" min="30" max="110" aria-label="Hot from (°C)" /><span class="hint inline">°C</span>
+              </div>
+            </div>
             <div class="style-grid">
               <div class="style-cell">
                 <span class="color-label">Layout</span>
@@ -188,6 +202,15 @@
               <div class="style-cell grow" id="customTextCell" hidden>
                 <span class="color-label">Custom text</span>
                 <input type="text" class="text-in" id="customText" maxlength="24" spellcheck="false" placeholder="e.g. My PC" />
+              </div>
+              <div class="style-cell grow" id="batteryCell" hidden>
+                <span class="color-label">Battery of</span>
+                <select id="batteryDevice" aria-label="Battery device"></select>
+                <span class="hint inline" id="batteryHint"></span>
+              </div>
+              <div class="style-cell grow" id="fpsCell" hidden>
+                <span class="color-label">FPS</span>
+                <span class="hint inline" id="fpsHint">The frame rate of the game or program in front, measured with Intel PresentMon.</span>
               </div>
             </div>
 
@@ -224,8 +247,19 @@
             </div>
           </div>
           <div class="overlay-picker">
+            <div class="pages-card">
+              <label class="check"><input type="checkbox" id="pagesOn" /><span>Rotate between stat pages</span></label>
+              <label class="pages-every" id="pagesEvery">every <select id="pagesSeconds">
+                <option value="5">5 s</option>
+                <option value="10">10 s</option>
+                <option value="15">15 s</option>
+                <option value="30">30 s</option>
+                <option value="60">1 min</option>
+              </select></label>
+              <div class="page-tabs" id="pageTabs"></div>
+            </div>
             <div class="picker-head">
-              <span>Stats to show</span>
+              <span id="pickerTitle">Stats to show</span>
               <span class="hint inline" id="overlayCount">0 / 8</span>
             </div>
             <div class="stat-list" id="overlay"></div>
@@ -260,6 +294,40 @@
         <div id="fixedBlock" class="field">
           <label for="fixed">Fixed speed <output id="fixedVal"></output></label>
           <input type="range" id="fixed" min="10" max="100" step="5" />
+        </div>
+
+        <h4>Automatic curve tuning</h4>
+        <div class="card tune">
+          <p class="hint">Finds the quietest curve that keeps your CPU under a target. It puts every CPU core under full load for about
+            5 to 15 minutes while it steps the fans down from 100% and waits for the temperature to settle at each speed.
+            Close games and heavy programs first. If the CPU reaches 95 °C the test stops and the fans go back to full speed.</p>
+          <div class="tune-row">
+            <label>Keep the CPU under <select id="tuneTarget">
+              <option value="70">70 °C</option>
+              <option value="75">75 °C</option>
+              <option value="80" selected>80 °C</option>
+              <option value="85">85 °C</option>
+              <option value="90">90 °C</option>
+            </select></label>
+            <label>Slowest fan speed <select id="tuneMin">
+              <option value="0">0%</option>
+              <option value="10">10%</option>
+              <option value="20" selected>20%</option>
+              <option value="30">30%</option>
+            </select></label>
+            <button class="ghost" id="tuneStart">Start test</button>
+            <button class="ghost" id="tuneStop" hidden>Stop</button>
+          </div>
+          <div class="tune-run" id="tuneRun" hidden>
+            <div class="tune-msg"><b id="tuneMsg"></b><span id="tuneNow"></span></div>
+            <div class="progress"><i id="tuneBar"></i></div>
+          </div>
+          <div class="tune-results" id="tuneResults" hidden></div>
+          <div class="tune-done" id="tuneDone" hidden>
+            <p id="tuneSummary"></p>
+            <button class="ghost" id="tuneApply">Use this curve</button>
+          </div>
+          <p class="remote-err" id="tuneErr" hidden></p>
         </div>
 
         <h4>Temperature alerts</h4>
