@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('kanali', {
   showBackup: (file) => ipcRenderer.invoke('backup:show', file),
   onBackup: (cb) => ipcRenderer.on('backup', (_e, b) => cb(b)),
   batteryList: () => ipcRenderer.invoke('battery:list'),
+  sensorList: () => ipcRenderer.invoke('sensors:list'),
   onPage: (cb) => ipcRenderer.on('page', (_e, i) => cb(i)),
   startFanTune: (opts) => ipcRenderer.invoke('fantune:start', opts),
   stopFanTune: () => ipcRenderer.invoke('fantune:stop'),

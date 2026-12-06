@@ -14,6 +14,31 @@ class LocalSensors {
     this.latest = null;
     this.stopped = false;
     this.buf = '';
+    this.watching = [];
+    this.listWaiters = [];
+  }
+
+  /** Every sensor LibreHardwareMonitor sees: [{ id, hw, name, type, value }]. */
+  list() {
+    if (!this.proc) return Promise.resolve([]);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => {
+        this.listWaiters = this.listWaiters.filter((w) => w !== done);
+        resolve([]);
+      }, 15000);
+      const done = (l) => {
+        clearTimeout(t);
+        resolve(l);
+      };
+      this.listWaiters.push(done);
+      this.proc.stdin.write('LIST\n');
+    });
+  }
+
+  /** Extra sensors (ids from list()) to include in each reading as reading.x[id]. */
+  watch(ids) {
+    this.watching = [...new Set((ids || []).filter(Boolean))].slice(0, 16);
+    this.proc?.stdin.write(`WATCH ${this.watching.join('|')}\n`);
   }
 
   start() {
@@ -32,7 +57,20 @@ class LocalSensors {
         const line = this.buf.slice(0, i).trim();
         this.buf = this.buf.slice(i + 1);
         if (!line) continue;
-        if (line.startsWith('INFO')) this.log('sensors:', line.slice(5));
+        if (line.startsWith('INFO')) {
+          this.log('sensors:', line.slice(5));
+          if (this.watching.length) this.proc?.stdin.write(`WATCH ${this.watching.join('|')}\n`); // after a restart
+        } else if (line.startsWith('LIST ')) {
+          let l = [];
+          try {
+            l = JSON.parse(line.slice(5));
+          } catch {
+            /* ignore */
+          }
+          const waiters = this.listWaiters;
+          this.listWaiters = [];
+          waiters.forEach((w) => w(l));
+        }
         else {
           try {
             this.latest = JSON.parse(line);

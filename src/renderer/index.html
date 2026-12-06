@@ -110,6 +110,16 @@
                 <input type="range" id="nightIdleBrightness" min="0" max="100" step="1" />
               </div>
             </div>
+            <div class="night-rule">
+              <label class="check"><input type="checkbox" id="lockOn" /><span>While Windows is locked</span></label>
+              <div class="night-inputs">
+                <label class="check"><input type="checkbox" id="lockClock" /><span>Show only the time and date</span></label>
+              </div>
+              <div class="field compact">
+                <label for="lockBrightness">Brightness <output id="lockBrightnessVal"></output></label>
+                <input type="range" id="lockBrightness" min="0" max="100" step="1" />
+              </div>
+            </div>
           </div>
           <p class="hint">0% turns the pump screen off. Your normal brightness comes back automatically.</p>
         </div>
@@ -208,10 +218,26 @@
                 <select id="batteryDevice" aria-label="Battery device"></select>
                 <span class="hint inline" id="batteryHint"></span>
               </div>
+              <div class="style-cell grow sensor-cells" id="sensorCells" hidden></div>
               <div class="style-cell grow" id="fpsCell" hidden>
                 <span class="color-label">FPS</span>
                 <span class="hint inline" id="fpsHint">The frame rate of the game or program in front, measured with Intel PresentMon.</span>
               </div>
+            </div>
+
+            <div class="np-card mic-card">
+              <div class="np-row">
+                <span class="color-label">Mic muted banner</span>
+                <label class="switch small"><input type="checkbox" id="micBanner" /><span></span></label>
+                <div class="seg" id="micPlacement">
+                  <button data-v="top">Top</button>
+                  <button data-v="center">Middle</button>
+                  <button data-v="bottom">Bottom</button>
+                </div>
+                <span class="hint inline" id="micState"></span>
+              </div>
+              <p class="hint">A red "MIC MUTED" on the pump screen while Windows' default microphone is muted (for example with a headset's mute
+                button or the taskbar). Mute buttons inside Discord or Teams don't change it.</p>
             </div>
 
             <div class="np-card">
@@ -350,6 +376,11 @@
             <label class="check"><input type="checkbox" id="alertNotify" /><span>Windows notification</span></label>
             <label class="check"><input type="checkbox" id="alertFan" /><span>Fans to 100%</span></label>
             <label class="check"><input type="checkbox" id="alertRed" /><span>Red overlay text on the pump screen</span></label>
+          </div>
+          <div class="alert-checks pump-check">
+            <label class="check"><input type="checkbox" id="alertPump" /><span>Warn if the pump stops (under</span></label>
+            <input type="number" class="num" id="alertPumpMin" min="100" max="2000" step="50" /> <span class="hint inline">RPM for 10 seconds)</span>
+            <span class="hint inline" id="pumpNow"></span>
           </div>
           <p class="hint">The alert ends once the temperature is 5° under the limit. Notifications repeat at most every 5 minutes.</p>
         </div>

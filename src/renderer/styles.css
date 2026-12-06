@@ -545,3 +545,15 @@ button.ghost.danger:hover { color: #f5a3a3; border-color: rgba(240, 107, 107, 0.
 .tune-done { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .tune-done p { margin: 0; font-size: 13px; }
 .tune-done button { white-space: nowrap; flex: none; }
+
+/* 2.5.0: sensors, mic banner, lock, pump */
+.night-grid { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.sensor-cells { display: flex; flex-direction: column; gap: 8px; }
+.sensor-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sensor-row select { max-width: 340px; }
+.sensor-row .text-in { width: 140px; }
+.mic-card { margin-bottom: 12px; }
+.mic-card .hint { margin: 8px 0 0; }
+.mic-card .on-air { color: #f5a3a3; }
+.pump-check { align-items: center; gap: 8px; }
+.pump-check .num { width: 74px; }

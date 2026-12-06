@@ -128,8 +128,33 @@
       }
     }
   };
+  // Hours:minutes from seconds ("5:07"), or days and hours past a day ("2d 5h").
+  const span = (secs) => {
+    const m = Math.floor(Math.max(0, Number(secs) || 0) / 60);
+    const d = Math.floor(m / 1440);
+    if (d) return { value: `${d}d ${Math.floor((m % 1440) / 60)}h`, unit: '' };
+    return { value: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`, unit: 'h' };
+  };
+  ITEMS.Uptime = { short: 'Uptime', title: 'Uptime', get: (s) => span(s.uptime) };
+  ITEMS['Game Time'] = {
+    short: 'Game time',
+    title: 'Game Time',
+    get: (s) => (s.game ? { title: `Playing · ${String(s.game.app).slice(0, 16)}`, ...span(s.game.seconds) } : { title: 'Game Time', value: '--', unit: '' })
+  };
+  ITEMS.Microphone = { short: 'Mic', title: 'Mic', get: (_s, c) => ({ value: c.micMuted === true ? 'Muted' : c.micMuted === false ? 'On' : '--', unit: '' }) };
+  // Any sensor LibreHardwareMonitor sees (main.js formats them into stats.custom[i]).
+  for (let i = 0; i < 3; i++) {
+    ITEMS[`Sensor ${i + 1}`] = {
+      short: `Sensor ${i + 1}`,
+      title: 'Sensor',
+      get: (s) => {
+        const v = s.custom?.[i];
+        return v ? { title: v.title || 'Sensor', value: v.value, unit: v.unit } : { title: `Sensor ${i + 1}`, value: '--', unit: '' };
+      }
+    };
+  }
   // Items whose title can change while showing (sent with the per-second text).
-  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery'];
+  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time'];
   const TEMP_ITEMS = { 'CPU Temperature': 'cpu', 'GPU Temperature': 'gpu' };
   const ITEM_ORDER = Object.keys(ITEMS);
 
@@ -198,6 +223,24 @@
     const i = ((Number(index) || 0) % n + n) % n;
     return i === 0 ? settings : { ...settings, overlay: allPages(settings)[i] };
   };
+
+  // ---------- banners ----------
+  // Big centred warnings: "PUMP STOPPED" (always centre) and "MIC MUTED" (centre, top or bottom).
+  // ctx.banners: [{ text, placement, color }]. Groups 700-702, labels 7001-7021.
+  const BANNER_Y = { top: 150, center: 470, bottom: 860 };
+  function bannerGroups(ctx, font) {
+    const used = {};
+    return (ctx.banners || []).slice(0, 3).map((b, i) => {
+      const place = BANNER_Y[b.placement] ? b.placement : 'center';
+      const k = (used[place] = (used[place] || 0) + 1) - 1;
+      const y = BANNER_Y[place] + (place === 'bottom' ? -k : k) * 130;
+      return {
+        groupId: 700 + i, groupX: 620, groupY: y, groupWidth: 1000, groupHeight: 90, textAlign: 'Center', lineGap: 1,
+        labels: [{ labelId: 7001 + i * 10, gapLeft: 0, line: 0, textColor: 0xffffff, text: `  ${b.text}  `, textSize: 72, textFont: font,
+          background: 'BackGround_Color', backgroundColor: b.color ?? 0xd93636, gradientColor: 0 }]
+      };
+    });
+  }
 
   // ---------- Now Playing ----------
 
@@ -359,7 +402,7 @@
       labels.push(label(id.unit, v.unit || ' ', sz.unit, 0, valueColor)); // always present so units can change live (KB/s -> MB/s)
       return { groupId: id.groupId, groupX: pos.x, groupY: pos.y, groupWidth: pos.width, groupHeight: sz.value, textAlign: pos.align, lineGap: -10, labels };
     });
-    return [...statGroups, ...npGroups(settings, ctx, color, st.font)];
+    return [...statGroups, ...npGroups(settings, ctx, color, st.font), ...bannerGroups(ctx, st.font)];
   }
 
   /** Changes when the overlay's layout (not just its text) must be re-sent to the cooler. */
@@ -370,7 +413,7 @@
     const st = style(settings.overlayStyle);
     const items = visibleItems(settings.overlay, st);
     const heat = items.some((n) => TEMP_ITEMS[n]) ? tempColors(settings, stats, ctx) : null;
-    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat]);
+    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, (ctx.banners || []).map((b) => b.text + b.placement)]);
   }
 
   /** Per-second text updates for CMD_Update_UIItemText. */
@@ -391,7 +434,7 @@
   const api = {
     W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
-    style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;

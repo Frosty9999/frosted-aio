@@ -100,6 +100,12 @@ const DEFAULTS = {
   overlayPages: { ...Overlay.PAGES_DEFAULTS },
   // Battery overlay item: which Bluetooth device ('' = the one with the lowest charge).
   battery: { device: '' },
+  // "Sensor 1-3" overlay items: any LibreHardwareMonitor sensor (id from its list), with a label.
+  sensorItems: [{ id: '', label: '', type: '' }, { id: '', label: '', type: '' }, { id: '', label: '', type: '' }],
+  // "MIC MUTED" banner on the pump screen while Windows' default microphone is muted.
+  mic: { banner: false, placement: 'center' },
+  // While Windows is locked: clock-only overlay and/or a dimmer screen (brightness 0 = off).
+  lock: { enabled: false, clockOnly: true, brightness: 20 },
   // Now Playing: the song Windows' media controls report, as a top line or a bottom bar (stat slots stay).
   nowPlaying: { ...Overlay.NP_DEFAULTS },
   // Night mode: dim (or turn off, brightness 0) the pump screen on a schedule and/or when the PC is idle.
@@ -115,7 +121,8 @@ const DEFAULTS = {
   autoFrom: '', // the profile to go back to when the program that switched us closes
   profileToasts: true, // Windows notification when a program or hotkey switches profile
   // Temperature alerts: after `seconds` at or over the limit (°C); clears 5 °C below it.
-  alerts: { enabled: true, cpu: 95, gpu: 88, seconds: 5, notify: true, fanBoost: true, redText: true },
+  // pump: warn when the pump's speed drops under pumpMin RPM for 10 s (after it was seen running normally).
+  alerts: { enabled: true, cpu: 95, gpu: 88, seconds: 5, notify: true, fanBoost: true, redText: true, pump: true, pumpMin: 500 },
   // Global keyboard shortcuts (Electron accelerators, '' = off). Profile shortcuts live on each profile.
   hotkeys: { toggleScreen: '', nextProfile: '', toggleNight: '', fanBoost: '', brightnessUp: '', brightnessDown: '', playPause: '' },
   // Phone remote: web page on the home network, signed in with a 6-digit PIN.
@@ -168,12 +175,13 @@ function loadSettings(from) {
   settings = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
   // Grouped settings: fill in any options added since the file was saved.
-  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
+  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
   if (!['single', 'dual'].includes(settings.layout)) settings.layout = 'single';
   settings.overlayPages = Overlay.pagesOptions(settings.overlayPages);
+  settings.sensorItems = DEFAULTS.sensorItems.map((d, i) => ({ ...d, ...(Array.isArray(saved.sensorItems) && saved.sensorItems[i] && typeof saved.sensorItems[i] === 'object' ? saved.sensorItems[i] : {}) }));
   // First start with profiles: today's settings become the "Default" profile.
   settings.profiles = Profiles.normalize(settings.profiles, settings);
   if (!settings.profiles.some((p) => p.id === settings.activeProfile)) settings.activeProfile = settings.profiles[0].id;
@@ -247,7 +255,15 @@ function userConfig() {
 
 // ---------- stats overlay (layout and items live in overlay.js, shared with the preview) ----------
 
-const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown() });
+const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners() });
+
+// Big warnings drawn over everything: a stopped pump, a muted microphone.
+function banners() {
+  const out = [];
+  if (alertState.pump.active) out.push({ text: 'PUMP STOPPED', placement: 'center', color: 0xd93636 });
+  if (settings.mic.banner && micMuted === true) out.push({ text: 'MIC MUTED', placement: settings.mic.placement, color: 0xd93636 });
+  return out;
+}
 
 // ---------- Now Playing helper ----------
 // A small PowerShell script (src/nowplaying.ps1) reads Windows' media controls and prints a JSON line per second.
@@ -309,7 +325,11 @@ function mediaCommand(cmd) {
 const ALERT_COLOR = '#ff4d4d';
 // The page being shown (overlay pages), then red text during an alert (which also replaces the temperature colours).
 function overlaySettings() {
-  const s = Overlay.withPage(settings, pageIndex);
+  let s = Overlay.withPage(settings, pageIndex);
+  if (lockedNow()) {
+    // Locked: just the time and date along the bottom.
+    s = { ...s, overlay: ['Clock', 'Date'], overlayStyle: { ...Overlay.style(s.overlayStyle), preset: 'row' }, nowPlaying: { ...s.nowPlaying, enabled: false }, badges: { cpu: false, gpu: false } };
+  }
   return alertActive().length && settings.alerts.redText ? { ...s, textColor: ALERT_COLOR, tempColors: { enabled: false } } : s;
 }
 
@@ -344,6 +364,120 @@ function updateTempSteps() {
     if (tempSteps[k] === null || Math.abs(p - tempSteps[k]) > 0.75) tempSteps[k] = Math.round(p);
   }
 }
+
+// ---------- locked PC ----------
+
+let locked = false;
+const lockedNow = () => locked && settings.lock.enabled;
+function onLockChange(isLocked) {
+  if (locked === isLocked) return;
+  locked = isLocked;
+  log(isLocked ? 'windows locked' : 'windows unlocked');
+  if (!settings.lock.enabled || !bridge?.device) return;
+  appliers.overlay();
+  if (screenReady()) bridge.setUserConfig(userConfig());
+  buildTrayMenu();
+}
+
+// ---------- microphone mute (mic.ps1) ----------
+
+let micMuted = null; // true / false, null = unknown or no microphone
+let micProc = null;
+let micRetry = null;
+function startMic() {
+  if (micProc || quitting || uiTest) return;
+  clearTimeout(micRetry);
+  const p = spawn('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', unpackedScript('mic.ps1'), '-ParentPid', String(process.pid)], { windowsHide: true });
+  micProc = p;
+  let buf = '';
+  p.stdout.on('data', (d) => {
+    buf += d.toString('utf8');
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop();
+    for (const l of lines) {
+      const v = l.trim();
+      if (!/^-?\d$/.test(v)) continue;
+      const next = v === '1' ? true : v === '0' ? false : null;
+      if (next !== micMuted) {
+        micMuted = next;
+        win?.webContents.send('stats', liveStats());
+        if (bridge?.device && settings.mic.banner) {
+          const key = currentLayoutKey();
+          if (key !== lastLayoutKey) appliers.overlay(); // banner on/off right away
+        }
+      }
+    }
+  });
+  p.on('exit', () => {
+    if (micProc !== p) return;
+    micProc = null;
+    micMuted = null;
+    if (!quitting) micRetry = setTimeout(updateHelpers, 10000);
+  });
+}
+function stopMic() {
+  clearTimeout(micRetry);
+  const p = micProc;
+  micProc = null;
+  micMuted = null;
+  p?.kill();
+}
+
+// ---------- uptime and game time ----------
+// A "game" is a program on any profile's list that's running, or else the program the FPS counter measures.
+
+let game = null; // { app, since, lastSeen }
+let gameTimer = null;
+async function checkGame() {
+  let app = null;
+  const apps = new Set(settings.profiles.flatMap((p) => p.apps));
+  if (apps.size) {
+    const running = await Profiles.runningPrograms();
+    if (running) app = [...apps].find((a) => running.has(a))?.replace(/\.exe$/i, '') || null;
+  }
+  app ||= fpsInfo()?.app || null;
+  const now = Date.now();
+  if (app) {
+    if (!game || game.app !== app) game = { app, since: now };
+    game.lastSeen = now;
+  } else if (game && now - game.lastSeen > 15000) game = null;
+}
+const gameInfo = () => {
+  if (uiTest && overlayUses('Game Time')) return { app: 'cs2', seconds: 4980 };
+  return game ? { app: game.app, seconds: (Date.now() - game.since) / 1000 } : null;
+};
+
+// ---------- any-sensor items ----------
+
+function fmtSensor(type, v) {
+  if (v === null || v === undefined || !Number.isFinite(Number(v))) return { value: '--', unit: '' };
+  const n = Number(v);
+  const r = (d) => (Math.round(n * 10 ** d) / 10 ** d).toFixed(d);
+  switch (type) {
+    case 'Temperature': return settings.unit === 'Fahrenheit' ? { value: String(Math.round(n * 1.8 + 32)), unit: '°F' } : { value: String(Math.round(n)), unit: '°C' };
+    case 'Fan': return { value: String(Math.round(n)), unit: 'RPM' };
+    case 'Voltage': return { value: r(n < 10 ? 3 : 2), unit: 'V' };
+    case 'Current': return { value: r(1), unit: 'A' };
+    case 'Power': return { value: String(Math.round(n)), unit: 'W' };
+    case 'Clock': return { value: String(Math.round(n)), unit: 'MHz' };
+    case 'Load': case 'Control': case 'Level': case 'Humidity': return { value: String(Math.round(n)), unit: '%' };
+    case 'Data': return { value: r(n < 100 ? 1 : 0), unit: 'GB' };
+    case 'SmallData': return { value: String(Math.round(n)), unit: 'MB' };
+    case 'Throughput': return n >= 1048576 ? { value: (n / 1048576).toFixed(1), unit: 'MB/s' } : { value: String(Math.round(n / 1024)), unit: 'KB/s' };
+    case 'Flow': return { value: String(Math.round(n)), unit: 'L/h' };
+    case 'Frequency': return { value: String(Math.round(n)), unit: 'Hz' };
+    case 'Noise': return { value: String(Math.round(n)), unit: 'dBA' };
+    case 'Energy': return { value: String(Math.round(n)), unit: 'mWh' };
+    default: return { value: r(n < 10 ? 2 : 0), unit: '' };
+  }
+}
+const customSensors = () =>
+  settings.sensorItems.map((it) => {
+    if (!it.id) return null;
+    const raw = uiTest ? 41.5 : stats.x?.[it.id];
+    return { title: it.label || 'Sensor', ...fmtSensor(it.type, raw) };
+  });
+const watchSensors = () => sensors?.watch?.(settings.sensorItems.map((it) => it.id).filter(Boolean));
 
 // Programs/devices the overlay needs right now (any page).
 const overlayUses = (...names) => Overlay.allPages(settings).some((page) => page.some((n) => names.includes(n)));
@@ -384,6 +518,18 @@ function updateHelpers() {
     log('fps: stopping PresentMon');
     fpsMeter.stop();
   }
+  if ((settings.mic.banner || overlayUses('Microphone')) && !quitting) startMic();
+  else stopMic();
+  const wantGame = overlayUses('Game Time') && !quitting;
+  if (wantGame && !gameTimer) {
+    checkGame();
+    gameTimer = setInterval(checkGame, 4000);
+  } else if (!wantGame && gameTimer) {
+    clearInterval(gameTimer);
+    gameTimer = null;
+    game = null;
+  }
+  watchSensors();
   const wantBattery = overlayUses('Battery') && !quitting;
   if (wantBattery && !batteryTimer) {
     refreshBatteries();
@@ -413,7 +559,7 @@ function runConfig() {
   return { labelGroups };
 }
 
-const overlayStats = () => ({ ...stats, fanPower: lastFanPower ?? 0, fps: fpsInfo() });
+const overlayStats = () => ({ ...stats, fanPower: lastFanPower ?? 0, fps: fpsInfo(), custom: customSensors(), uptime: require('os').uptime(), game: gameInfo() });
 
 // ---------- CPU / GPU badges ----------
 // The hardware-name pills KANALI drew at the top of the screen: white text on a horizontal gradient in
@@ -452,7 +598,7 @@ function badgeLabel(labelId, name) {
 
 function badgeGroups() {
   const groups = [];
-  const b = settings.badges || {};
+  const b = overlaySettings().badges || {};
   if (b.cpu && hwNames.cpu) {
     groups.push({ groupId: 300, groupX: 70, groupY: 70, groupWidth: 1000, textAlign: 'Left', lineGap: 1, labels: [badgeLabel(301, hwNames.cpu)] });
   }
@@ -554,7 +700,13 @@ const appliers = {
     bridge.setRunConfig(runConfig());
   },
   fan: () => applyFan(true),
-  unit: () => bridge.setRunConfig(runConfig())
+  unit: () => bridge.setRunConfig(runConfig()),
+  mic: () => appliers.overlay(),
+  lock: () => {
+    if (!locked) return;
+    appliers.overlay();
+    if (screenReady()) bridge.setUserConfig(userConfig());
+  }
 };
 
 // Turning Now Playing on/off starts/stops the helper; any of its options can change the layout.
@@ -630,6 +782,7 @@ async function tick() {
 
 const liveStats = () => ({
   ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost,
+  micMuted, locked: lockedNow(), game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
   fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: pageIndex, tempSteps, fanTune: fanTuner?.state || null
 });
 
@@ -640,7 +793,7 @@ let lastLayoutKey = null;
 // While any alert is on: a Windows notification (at most every 5 minutes per sensor), fans at 100% and
 // red overlay text, each optional.
 
-const alertState = { cpu: { over: 0, active: false, notified: 0 }, gpu: { over: 0, active: false, notified: 0 } };
+const alertState = { cpu: { over: 0, active: false, notified: 0 }, gpu: { over: 0, active: false, notified: 0 }, pump: { over: 0, active: false, notified: 0, seen: false } };
 const alertActive = () => Object.keys(alertState).filter((k) => alertState[k].active).map((k) => k.toUpperCase());
 
 function checkAlerts() {
@@ -669,9 +822,39 @@ function checkAlerts() {
       log(`alert: ${kind} back to ${t} °C`);
     }
   }
+  checkPump(a);
   if (alertActive().join() !== before && bridge?.device) {
     appliers.overlay(); // red text on/off
     applyFan(true);
+  }
+}
+
+// The pump: only once it has been seen running normally on this connection (so a cooler that doesn't report
+// pump speed never warns), then under pumpMin RPM for 10 s in a row. Clears 300 RPM above the limit.
+function checkPump(a) {
+  const s = alertState.pump;
+  const rpm = Number(stats.cooler.pumpSpeed) || 0;
+  const limit = Math.max(100, Number(a.pumpMin) || 500);
+  const live = bridge?.device || uiTest;
+  if (!a.enabled || !a.pump || !live) {
+    s.over = 0;
+    s.active = false;
+    if (!live) s.seen = false;
+    return;
+  }
+  if (rpm >= limit + 500) s.seen = true;
+  if (!s.seen) return;
+  s.over = rpm < limit ? s.over + 1 : 0;
+  if (!s.active && s.over >= 10) {
+    s.active = true;
+    log(`alert: pump at ${rpm} RPM (limit ${limit})`);
+    if (a.notify && Date.now() - s.notified > 5 * 60 * 1000) {
+      s.notified = Date.now();
+      toast('The pump has stopped', `Pump speed is ${rpm} RPM. Check the pump's cable to the motherboard or cooler hub. Save your work: without the pump the CPU heats up fast.`);
+    }
+  } else if (s.active && rpm >= limit + 300) {
+    s.active = false;
+    log(`alert: pump back to ${rpm} RPM`);
   }
 }
 
@@ -752,7 +935,10 @@ function nightRules() {
 }
 
 let sentBrightness = null;
-const effectiveBrightness = () => nightState().brightness;
+const effectiveBrightness = () => {
+  const b = nightState().brightness;
+  return lockedNow() ? Math.min(b, Math.max(0, Number(settings.lock.brightness) || 0)) : b;
+};
 
 function applyNight() {
   const b = effectiveBrightness();
@@ -921,6 +1107,7 @@ async function connect() {
 
   try {
     await sensors.start();
+    watchSensors();
   } catch (e) {
     sensors = null; // the screen still works without live stats
     console.warn(e.message);
@@ -1476,6 +1663,17 @@ ipcMain.handle('fantune:apply', () => {
   if (!curve || fanTuner.state.phase !== 'done') throw new Error('Run the test first.');
   return changeSettings('fan', { fan: { ...settings.fan, mode: 'Smart Mode', smartMode: curve } }, { notify: true });
 });
+ipcMain.handle('sensors:list', async () => {
+  if (uiTest) {
+    return [
+      { id: '/lpc/nct6799d/0/temperature/1', hw: 'ASUS ROG STRIX Z890-E', name: 'Motherboard', type: 'Temperature', value: 38 },
+      { id: '/lpc/nct6799d/0/fan/1', hw: 'ASUS ROG STRIX Z890-E', name: 'Fan #1', type: 'Fan', value: 812 },
+      { id: '/nvme/0/temperature/0', hw: 'Samsung SSD 990 PRO 2TB', name: 'Composite Temperature', type: 'Temperature', value: 41.5 },
+      { id: '/memory/dimm/0/temperature/0', hw: 'DIMM #1', name: 'Temperature', type: 'Temperature', value: 44 }
+    ];
+  }
+  return sensors?.list ? sensors.list() : [];
+});
 ipcMain.handle('battery:list', async () => (Date.now() - batteryChecked > 15000 ? refreshBatteries() : batteries));
 ipcMain.handle('remote:newPin', async () => {
   settings.remote = { ...settings.remote, pin: newPin() };
@@ -1732,6 +1930,7 @@ ipcMain.handle('media:list', () => {
 
 app.on('second-instance', showWindow);
 
+const startedAt = Date.now();
 app.whenReady().then(() => {
   if (registering) return; // installer mode: no window, exits when the tasks are written
   app.setAppUserModelId('io.github.frosty9999.frosted-aio'); // Windows notifications show as Frosted-AIO
@@ -1779,6 +1978,10 @@ app.whenReady().then(() => {
         stats.cpu.temperature = Math.round((38 + load * (62 - 0.3 * (lastFanPower ?? 100)) + Math.random() * 0.6) * 10) / 10;
       }
       updateTempSteps();
+      // Try the pump warning, mic banner and locked mode: FROSTED_PUMP=0, FROSTED_MIC=1, FROSTED_LOCKED=1.
+      stats.cooler = { fansSpeed: 1240, pumpSpeed: process.env.FROSTED_PUMP !== undefined && Date.now() - startedAt > 8000 ? Number(process.env.FROSTED_PUMP) : 2650 };
+      if (process.env.FROSTED_MIC) micMuted = process.env.FROSTED_MIC === '1';
+      if (process.env.FROSTED_LOCKED) locked = true;
       haveTemp = true;
       checkAlerts();
       win?.webContents.send('stats', { ...liveStats(), fanPower: 40 });
@@ -1787,6 +1990,8 @@ app.whenReady().then(() => {
   }
   win.webContents.once('did-finish-load', () => connect());
   powerMonitor.on('resume', () => setTimeout(() => connect(), 3000));
+  powerMonitor.on('lock-screen', () => onLockChange(true));
+  powerMonitor.on('unlock-screen', () => onLockChange(false));
 });
 
 app.on('will-quit', () => globalShortcut.unregisterAll());
@@ -1796,6 +2001,7 @@ app.on('before-quit', () => {
   remote.stop();
   stopNowPlaying();
   fpsMeter?.stop();
+  stopMic();
   fanTuner?.abort('quit');
   try {
     disconnect();

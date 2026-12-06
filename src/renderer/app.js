@@ -126,6 +126,7 @@ api.onStats((st) => {
   }
   showNight(st.night);
   showAlerts(st);
+  if (s) showMicState(st);
   if (s && (st.page ?? 0) !== livePage) {
     livePage = st.page ?? 0;
     renderPages();
@@ -216,6 +217,12 @@ function renderNight() {
   $('nightIdleBrightnessVal').textContent = n.idleBrightness ? `${n.idleBrightness}%` : 'Off';
   $('nightSchedule').closest('.night-rule').classList.toggle('off', !n.schedule);
   $('nightIdle').closest('.night-rule').classList.toggle('off', !n.idle);
+  const l = s.lock || { enabled: false, clockOnly: true, brightness: 20 };
+  $('lockOn').checked = l.enabled;
+  $('lockClock').checked = l.clockOnly;
+  $('lockBrightness').value = l.brightness;
+  $('lockBrightnessVal').textContent = l.brightness ? `${l.brightness}%` : 'Off';
+  $('lockOn').closest('.night-rule').classList.toggle('off', !l.enabled);
   if (!n.schedule && !n.idle) showNight({ active: false });
 }
 
@@ -232,6 +239,19 @@ for (const [id, key] of [['nightBrightness', 'brightness'], ['nightIdleBrightnes
     $(`${id}Val`).textContent = v ? `${v}%` : 'Off';
     clearTimeout(t);
     t = setTimeout(() => saveNight({ [key]: v }), 250);
+  };
+}
+
+const saveLock = (patch) => save('lock', { lock: { ...s.lock, ...patch } });
+$('lockOn').onchange = (e) => saveLock({ enabled: e.target.checked });
+$('lockClock').onchange = (e) => saveLock({ clockOnly: e.target.checked });
+{
+  let t;
+  $('lockBrightness').oninput = (e) => {
+    const v = Number(e.target.value);
+    $('lockBrightnessVal').textContent = v ? `${v}%` : 'Off';
+    clearTimeout(t);
+    t = setTimeout(() => saveLock({ brightness: v }), 250);
   };
 }
 
@@ -720,6 +740,92 @@ function renderBattery() {
 }
 $('batteryDevice').onchange = (e) => save('battery', { battery: { device: e.target.value } });
 
+// "Sensor 1-3": pick any sensor from LibreHardwareMonitor's list and give it a label.
+let sensorList = null;
+async function loadSensorList() {
+  sensorList = (await api.sensorList?.()) || [];
+  renderSensorCells();
+}
+const sensorText = (x) => `${x.name} (${x.hw})`;
+function renderSensorCells() {
+  const used = [0, 1, 2].filter((i) => usedAnywhere(`Sensor ${i + 1}`));
+  $('sensorCells').hidden = !used.length;
+  if (!used.length) return;
+  if (sensorList === null) {
+    sensorList = [];
+    loadSensorList();
+  }
+  const rows = used.map((i) => {
+    const it = s.sensorItems?.[i] || {};
+    const row = document.createElement('div');
+    row.className = 'sensor-row';
+    const tag = document.createElement('span');
+    tag.className = 'color-label';
+    tag.textContent = `Sensor ${i + 1}`;
+    const sel = document.createElement('select');
+    sel.setAttribute('aria-label', `Sensor ${i + 1}`);
+    sel.append(opt('', sensorList.length ? 'Choose a sensor…' : 'Loading sensors…'));
+    const groups = new Map();
+    for (const x of sensorList) {
+      if (!groups.has(x.hw)) {
+        const g = document.createElement('optgroup');
+        g.label = x.hw;
+        groups.set(x.hw, g);
+      }
+      groups.get(x.hw).append(opt(x.id, `${x.name} · ${x.type} · ${x.value === null ? '--' : Math.round(x.value * 10) / 10}`));
+    }
+    sel.append(...groups.values());
+    if (it.id && !sensorList.some((x) => x.id === it.id)) sel.append(opt(it.id, it.label || it.id));
+    sel.value = it.id || '';
+    sel.onchange = () => {
+      const x = sensorList.find((y) => y.id === sel.value);
+      const items = (s.sensorItems || []).map((y) => ({ ...y }));
+      items[i] = x ? { id: x.id, type: x.type, label: (it.label && it.id ? it.label : x.name).slice(0, 22) } : { id: '', label: '', type: '' };
+      save('overlay', { sensorItems: items });
+    };
+    const label = document.createElement('input');
+    label.type = 'text';
+    label.className = 'text-in';
+    label.maxLength = 22;
+    label.placeholder = 'Label';
+    label.value = it.label || '';
+    let t;
+    label.oninput = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        const items = (s.sensorItems || []).map((y) => ({ ...y }));
+        items[i] = { ...items[i], label: label.value.slice(0, 22) };
+        save('overlay', { sensorItems: items });
+      }, 500);
+    };
+    row.append(tag, sel, label);
+    return row;
+  });
+  const focused = document.activeElement;
+  if (focused && $('sensorCells').contains(focused) && focused.tagName === 'INPUT') return; // don't rebuild while typing
+  const refresh = document.createElement('button');
+  refresh.className = 'ghost small';
+  refresh.textContent = 'Refresh list';
+  refresh.onclick = loadSensorList;
+  rows[rows.length - 1].append(refresh);
+  $('sensorCells').replaceChildren(...rows);
+}
+
+function renderMic() {
+  const m = s.mic || { banner: false, placement: 'center' };
+  $('micBanner').checked = m.banner;
+  $('micPlacement').hidden = !m.banner;
+  seg($('micPlacement'), m.placement, (v) => save('mic', { mic: { ...s.mic, placement: v } }));
+  showMicState(lastStats);
+}
+function showMicState(st) {
+  const el = $('micState');
+  const on = s?.mic?.banner;
+  el.classList.toggle('on-air', st?.micMuted === true);
+  el.textContent = !on ? '' : st?.micMuted === true ? 'Muted now' : st?.micMuted === false ? 'Microphone on' : '';
+}
+$('micBanner').onchange = (e) => save('mic', { mic: { ...s.mic, banner: e.target.checked } });
+
 function renderOverlay() {
   const st = Overlay.style(s.overlayStyle);
   const max = Overlay.PRESETS[st.preset].max;
@@ -752,6 +858,8 @@ function renderOverlay() {
   if (wasHidden && !$('batteryCell').hidden) loadBatteries();
   else renderBattery();
   $('fpsCell').hidden = !usedAnywhere('FPS', 'Frame Time');
+  renderSensorCells();
+  renderMic();
   renderTempColors();
   renderBadgeToggles();
   renderNowPlayingPanel();
@@ -948,7 +1056,7 @@ function renderOverlayPreview(color = s.textColor) {
   const shownSettings = { ...Overlay.withPage({ ...s, overlayPages: { ...pagesOpt(), enabled: true } }, editPage), textColor: color };
   if (lastStats?.alerts?.length && s.alerts?.redText) shownSettings.tempColors = { enabled: false };
   const battery = lastStats ? lastStats.battery : { name: 'Xbox Wireless Controller', level: 64 };
-  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps });
+  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [] });
   const pct = (px, total) => `${(px / total) * 100}%`;
   const cq = (px) => `${(px / Overlay.W) * 100}cqw`;
   box.replaceChildren(
@@ -975,6 +1083,10 @@ function renderOverlayPreview(color = s.textColor) {
         span.style.fontSize = cq(l.textSize);
         span.textContent = l.text;
         span.style.color = hexOf(l.textColor);
+        if (l.background === 'BackGround_Color') {
+          span.style.background = hexOf(l.backgroundColor);
+          span.style.borderRadius = '0.3em';
+        }
         d.append(span);
       });
       return d;
@@ -1262,11 +1374,12 @@ function showAlerts(st) {
   const chip = $('alertChip');
   chip.hidden = !list.length;
   if (list.length) {
-    chip.textContent = list.map((k) => `${k} ${fmtTemp(st[k.toLowerCase()].temperature)}${unitSym()}`).join(' · ') + ' — too hot';
+    chip.textContent = list.map((k) => (k === 'PUMP' ? `Pump stopped (${st.cooler?.pumpSpeed ?? 0} RPM)` : `${k} ${fmtTemp(st[k.toLowerCase()].temperature)}${unitSym()} — too hot`)).join(' · ');
   }
   const status = $('alertStatus');
   status.classList.toggle('alert-on', !!list.length);
-  status.textContent = list.length ? `Alert: ${list.join(' + ')} over the limit` : st.fanBoost ? 'Fan boost on' : 'No alert';
+  status.textContent = list.length ? `Alert: ${list.map((k) => (k === 'PUMP' ? 'pump stopped' : `${k} too hot`)).join(' + ')}` : st.fanBoost ? 'Fan boost on' : 'No alert';
+  $('pumpNow').textContent = st.cooler?.pumpSpeed ? `Now ${st.cooler.pumpSpeed} RPM` : '';
 }
 
 // ---------- temperature alerts ----------
@@ -1288,7 +1401,15 @@ function renderAlerts() {
   $('alertNotify').checked = a.notify;
   $('alertFan').checked = a.fanBoost;
   $('alertRed').checked = a.redText;
+  $('alertPump').checked = a.pump !== false;
+  if (document.activeElement !== $('alertPumpMin')) $('alertPumpMin').value = a.pumpMin ?? 500;
 }
+$('alertPump').onchange = (e) => saveAlerts({ pump: e.target.checked });
+$('alertPumpMin').onchange = (e) => {
+  const v = Math.round(Number(e.target.value));
+  if (!Number.isFinite(v)) return renderAlerts();
+  saveAlerts({ pumpMin: Math.max(100, Math.min(2000, v)) });
+};
 const saveAlerts = (patch) => save('alerts', { alerts: { ...s.alerts, ...patch } });
 $('alertsOn').onchange = (e) => saveAlerts({ enabled: e.target.checked });
 $('alertNotify').onchange = (e) => saveAlerts({ notify: e.target.checked });

@@ -114,7 +114,7 @@ function render(s, fromAction = false) {
   $('fanNote').textContent = s.fanBoost ? 'boost' : st.pump ? `pump ${st.pump} rpm` : '';
 
   $('alert').hidden = !s.alerts.length;
-  $('alert').textContent = s.alerts.length ? `Temperature alert: ${s.alerts.join(' and ')} over the limit.` : '';
+  $('alert').textContent = s.alerts.length ? s.alerts.map((k) => (k === 'PUMP' ? 'The pump has stopped!' : `${k} temperature over the limit.`)).join(' ') : '';
 
   $('profiles').replaceChildren(
     ...s.profiles.map((p) => {
