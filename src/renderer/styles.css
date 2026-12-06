@@ -557,3 +557,10 @@ button.ghost.danger:hover { color: #f5a3a3; border-color: rgba(240, 107, 107, 0.
 .mic-card .on-air { color: #f5a3a3; }
 .pump-check { align-items: center; gap: 8px; }
 .pump-check .num { width: 74px; }
+
+/* Two columns: choose the side new stats go to; click a stat's L/R tag to move it across. */
+.side-pick { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
+.side-pick .seg button { font-size: 12px; padding: 4px 12px; white-space: nowrap; }
+.side-pick .hint { white-space: nowrap; }
+.stat-list button.on .n.movable { cursor: pointer; }
+.stat-list button.on .n.movable:hover { outline: 1px solid currentColor; }

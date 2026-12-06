@@ -373,9 +373,29 @@
     return { groupId, title: groupId * 10 + 1, value: groupId * 10 + 2, unit: groupId * 10 + 3 };
   }
 
-  function visibleItems(overlay, st) {
-    return (overlay || []).filter((n) => ITEMS[n]).slice(0, PRESETS[st.preset].max);
+  // In "Two columns", the list is slots: 0-3 the left column, 4-7 the right, '' = empty slot. So the right
+  // column can be used before the left is full. Other layouts use the stats in order.
+  /** [{ name, i }] with i the slot each stat is drawn in. */
+  function placed(overlay, st) {
+    const list = overlay || [];
+    if (st.preset === 'columns') return list.slice(0, 8).map((name, i) => ({ name, i })).filter((p) => ITEMS[p.name]);
+    return list.filter((n) => ITEMS[n]).slice(0, PRESETS[st.preset].max).map((name, i) => ({ name, i }));
   }
+  function visibleItems(overlay, st) {
+    return placed(overlay, st).map((p) => p.name);
+  }
+  /** The two columns of a "Two columns" list. */
+  function columns(overlay) {
+    const list = overlay || [];
+    return { left: list.slice(0, 4).filter((n) => ITEMS[n]), right: list.slice(4, 8).filter((n) => ITEMS[n]) };
+  }
+  /** Back to the slot list: each column filled from the top, no trailing empty slots. */
+  function fromColumns(left, right) {
+    if (!right.length) return left.slice(0, 4);
+    return [...[0, 1, 2, 3].map((k) => left[k] || ''), ...right.slice(0, 4)];
+  }
+  /** The stats in order, without empty slots (for switching to another layout). */
+  const compact = (overlay) => (overlay || []).filter((n) => ITEMS[n]);
 
   function read(name, stats, ctx) {
     const item = ITEMS[name];
@@ -388,9 +408,9 @@
     const st = style(settings.overlayStyle);
     const sz = sizes(st);
     const color = parseInt(String(settings.textColor || '#dcdcdc').replace('#', ''), 16) || 0xdcdcdc;
-    const list = visibleItems(settings.overlay, st);
+    const list = placed(settings.overlay, st);
     const heat = tempColors(settings, stats, ctx);
-    const statGroups = list.map((name, i) => {
+    const statGroups = list.map(({ name, i }) => {
       const id = ids(i);
       const pos = slot(i, list.length, st);
       const v = read(name, stats, ctx);
@@ -411,15 +431,15 @@
     const visible = npVisible(settings, np);
     const o = npOptions(settings.nowPlaying);
     const st = style(settings.overlayStyle);
-    const items = visibleItems(settings.overlay, st);
-    const heat = items.some((n) => TEMP_ITEMS[n]) ? tempColors(settings, stats, ctx) : null;
+    const items = placed(settings.overlay, st).map((p) => `${p.i}:${p.name}`);
+    const heat = items.some((n) => TEMP_ITEMS[n.split(':')[1]]) ? tempColors(settings, stats, ctx) : null;
     return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, (ctx.banners || []).map((b) => b.text + b.placement)]);
   }
 
   /** Per-second text updates for CMD_Update_UIItemText. */
   function updates(settings, stats, ctx) {
     const st = style(settings.overlayStyle);
-    return visibleItems(settings.overlay, st).map((name, i) => {
+    return placed(settings.overlay, st).map(({ name, i }) => {
       const id = ids(i);
       const v = read(name, stats, ctx);
       const labelTexts = [
@@ -434,7 +454,7 @@
   const api = {
     W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
-    bannerGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, placed, columns, fromColumns, compact, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;

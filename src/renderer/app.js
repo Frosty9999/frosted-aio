@@ -618,7 +618,7 @@ function slotTag(i, preset) {
   return `${i + 1}`;
 }
 const PRESET_HINTS = {
-  columns: 'Picked in order: L1–L4 fill the left column, R1–R4 the right.',
+  columns: 'Pick the column above, then the stats. Click a stat’s L/R tag to move it to the other side.',
   left: 'Up to 4 stats, top to bottom in the left column.',
   right: 'Up to 4 stats, top to bottom in the right column.',
   row: 'Up to 4 stats across the bottom, left to right.'
@@ -826,19 +826,61 @@ function showMicState(st) {
 }
 $('micBanner').onchange = (e) => save('mic', { mic: { ...s.mic, banner: e.target.checked } });
 
+// "Two columns": which column a newly picked stat goes to (remembered on this PC).
+let addSide = localStorage.getItem('addSide') === 'right' ? 'right' : 'left';
+seg($('ovSide'), addSide, function pick(v) {
+  addSide = v;
+  localStorage.setItem('addSide', v);
+  seg($('ovSide'), v, pick);
+  renderOverlay();
+});
+
+// Adds or removes a stat on the page being edited. In "Two columns", stats keep their column.
+function toggleStat(name, st) {
+  const items = pageItems(editPage);
+  if (st.preset !== 'columns') {
+    const list = items.filter((n) => Overlay.ITEMS[n]).slice(0, Overlay.PRESETS[st.preset].max);
+    return savePage(editPage, list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
+  }
+  const { left, right } = Overlay.columns(items);
+  if (left.includes(name) || right.includes(name)) return savePage(editPage, Overlay.fromColumns(left.filter((x) => x !== name), right.filter((x) => x !== name)));
+  // The chosen column, or the other one when it's full.
+  if (addSide === 'right' ? right.length < 4 : left.length >= 4) right.push(name);
+  else left.push(name);
+  return savePage(editPage, Overlay.fromColumns(left, right));
+}
+function moveStat(name) {
+  const { left, right } = Overlay.columns(pageItems(editPage));
+  if (left.includes(name) && right.length < 4) return savePage(editPage, Overlay.fromColumns(left.filter((x) => x !== name), [...right, name]));
+  if (right.includes(name) && left.length < 4) return savePage(editPage, Overlay.fromColumns([...left, name], right.filter((x) => x !== name)));
+}
+
 function renderOverlay() {
   const st = Overlay.style(s.overlayStyle);
   const max = Overlay.PRESETS[st.preset].max;
   renderPages();
-  const shown = pageItems(editPage).filter((n) => Overlay.ITEMS[n]).slice(0, max);
+  const placedNow = Overlay.placed(pageItems(editPage), st);
+  const shown = placedNow.map((p) => p.name);
+  const cols = Overlay.columns(pageItems(editPage));
+  $('sidePick').hidden = st.preset !== 'columns';
   $('overlay').replaceChildren(
     ...OVERLAY_ITEMS.map((name) => {
       const b = document.createElement('button');
-      const idx = shown.indexOf(name);
+      const at = placedNow.find((p) => p.name === name);
+      const idx = at ? at.i : -1;
       const on = idx >= 0;
       const n = document.createElement('span');
       n.className = 'n';
       n.textContent = on ? slotTag(idx, st.preset) : '+';
+      const canMove = on && st.preset === 'columns' && (idx < 4 ? cols.right.length < 4 : cols.left.length < 4);
+      if (canMove) {
+        n.classList.add('movable');
+        n.title = `Move to the ${idx < 4 ? 'right' : 'left'} column`;
+        n.onclick = (e) => {
+          e.stopPropagation();
+          moveStat(name);
+        };
+      }
       const label = document.createElement('span');
       label.className = 'label';
       label.textContent = Overlay.ITEMS[name].short;
@@ -846,7 +888,7 @@ function renderOverlay() {
       b.title = name;
       b.className = on ? 'on' : '';
       b.disabled = !on && shown.length >= max;
-      b.onclick = () => savePage(editPage, on ? shown.filter((x) => x !== name) : [...shown, name]);
+      b.onclick = () => toggleStat(name, st);
       return b;
     })
   );
@@ -872,7 +914,9 @@ function renderOverlayStyle(st) {
     // Switching to a 4-item layout keeps the first 4 picks.
     const max = Overlay.PRESETS[v].max;
     const p = pagesOpt();
-    save('overlay', { overlayStyle: { ...st, preset: v }, overlay: s.overlay.slice(0, max), overlayPages: { ...p, pages: p.pages.map((x) => x.slice(0, max)) } });
+    // Leaving "Two columns" drops the empty slots; the stats keep their order (left column first).
+    const fit = (list) => (v === 'columns' && st.preset === 'columns' ? list : Overlay.compact(list).slice(0, max));
+    save('overlay', { overlayStyle: { ...st, preset: v }, overlay: fit(s.overlay), overlayPages: { ...p, pages: p.pages.map(fit) } });
   });
   renderFontPicker(st);
   $('ovSize').value = st.size;
