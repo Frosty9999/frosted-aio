@@ -53,6 +53,8 @@
     }
   }
 
+  const SENSOR_COUNT = 8;
+  const SENSOR_NAMES = Array.from({ length: SENSOR_COUNT }, (_, i) => `Sensor ${i + 1}`);
   const PRESETS = {
     columns: { name: 'Two columns', max: 8, slotted: true },
     left: { name: 'Left column', max: 4, slotted: true },
@@ -142,8 +144,8 @@
     get: (s) => (s.game ? { title: `Playing · ${String(s.game.app).slice(0, 16)}`, ...span(s.game.seconds) } : { title: 'Game Time', value: '--', unit: '' })
   };
   ITEMS.Microphone = { short: 'Mic', title: 'Mic', get: (_s, c) => ({ value: c.micMuted === true ? 'Muted' : c.micMuted === false ? 'On' : '--', unit: '' }) };
-  // Any sensor LibreHardwareMonitor sees (main.js formats them into stats.custom[i]).
-  for (let i = 0; i < 3; i++) {
+  // Any sensor LibreHardwareMonitor sees (main.js formats them into stats.custom[i]). One per stat slot.
+  for (let i = 0; i < SENSOR_COUNT; i++) {
     ITEMS[`Sensor ${i + 1}`] = {
       short: `Sensor ${i + 1}`,
       title: 'Sensor',
@@ -188,7 +190,8 @@
     ['Gaming', ['FPS', 'Frame Time', 'Game Time']],
     ['Network and streaming', ['Network Down', 'Network Up', 'Viewers', 'Followers']],
     ['Time', ['Clock', 'Date', 'Uptime']],
-    ['Other', ['Custom Text', 'Battery', 'Microphone', 'Sensor 1', 'Sensor 2', 'Sensor 3']]
+    ['Other', ['Custom Text', 'Battery', 'Microphone']],
+    ['Any sensor', SENSOR_NAMES]
   ];
 
   // Items whose title can change while showing (sent with the per-second text).
@@ -491,7 +494,7 @@
   const api = {
     ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
-    bannerGroups, placed, slots, trimSlots, compact, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, placed, slots, trimSlots, compact, SENSOR_COUNT, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;

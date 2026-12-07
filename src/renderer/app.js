@@ -828,7 +828,7 @@ function renderBattery() {
 }
 $('batteryDevice').onchange = (e) => save('battery', { battery: { device: e.target.value } });
 
-// "Sensor 1-3": pick any sensor from LibreHardwareMonitor's list and give it a label.
+// "Sensor 1-8": pick any sensor from LibreHardwareMonitor's list and give it a label.
 let sensorList = null;
 async function loadSensorList() {
   sensorList = (await api.sensorList?.()) || [];
@@ -836,7 +836,7 @@ async function loadSensorList() {
 }
 const sensorText = (x) => `${x.name} (${x.hw})`;
 function renderSensorCells() {
-  const used = [0, 1, 2].filter((i) => usedAnywhere(`Sensor ${i + 1}`));
+  const used = Array.from({ length: Overlay.SENSOR_COUNT }, (_, i) => i).filter((i) => usedAnywhere(`Sensor ${i + 1}`));
   $('sensorCells').hidden = !used.length;
   if (!used.length) return;
   if (sensorList === null) {

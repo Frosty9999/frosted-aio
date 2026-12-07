@@ -112,8 +112,8 @@ const DEFAULTS = {
   overlayPages: { ...Overlay.PAGES_DEFAULTS },
   // Battery overlay item: which Bluetooth device ('' = the one with the lowest charge).
   battery: { device: '' },
-  // "Sensor 1-3" overlay items: any LibreHardwareMonitor sensor (id from its list), with a label.
-  sensorItems: [{ id: '', label: '', type: '' }, { id: '', label: '', type: '' }, { id: '', label: '', type: '' }],
+  // "Sensor 1-8" overlay items: any LibreHardwareMonitor sensor (id from its list), with a label.
+  sensorItems: Array.from({ length: Overlay.SENSOR_COUNT }, () => ({ id: '', label: '', type: '' })),
   // "MIC MUTED" banner on the pump screen while Windows' default microphone is muted.
   mic: { banner: false, placement: 'center' },
   // While Windows is locked: clock-only overlay and/or a dimmer screen (brightness 0 = off).
