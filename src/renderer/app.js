@@ -750,7 +750,7 @@ const PRESET_HINTS = {
   left: 'Up to 4 stats in the left column. Fill any slot you like; empty ones stay blank.',
   right: 'Up to 4 stats in the right column. Fill any slot you like; empty ones stay blank.',
   row: 'Up to 4 stats across the bottom, left to right.',
-  free: 'Drag the stats on the preview to put them anywhere; guides appear when one lines up with another (hold Alt to move freely). Click a stat to give it its own colour and size, and nudge it with the arrow keys.'
+  free: 'Up to 16 stats. Drag them on the preview to put them anywhere; guides appear when one lines up with another (hold Alt to move freely). Click a stat to give it its own colour and size, and nudge it with the arrow keys.'
 };
 
 // Stat pages: page 0 is s.overlay, the rest are s.overlayPages.pages. editPage is the one being edited.
@@ -1245,7 +1245,8 @@ function renderOverlayStyle(st) {
     const p = pagesOpt();
     // Changing layout drops the empty slots; the stats keep their order (left column first).
     const sameSlots = v === st.preset || (['columns', 'free'].includes(v) && ['columns', 'free', 'left'].includes(st.preset));
-    const fit = (list) => (sameSlots ? list : Overlay.compact(list).slice(0, max));
+    // (Free has 16 slots; going back to 8 keeps the first 8.)
+    const fit = (list) => (sameSlots ? Overlay.trimSlots(list.slice(0, max)) : Overlay.compact(list).slice(0, max));
     save('overlay', { overlayStyle: { ...st, preset: v }, overlay: fit(s.overlay), overlayPages: { ...p, pages: p.pages.map(fit) } });
   });
   renderFontPicker(st);
@@ -1451,9 +1452,11 @@ function renderOverlayPreview(color = s.textColor) {
       d.style.width = pct(g.groupWidth, Overlay.W);
       d.style.textAlign = g.textAlign.toLowerCase();
       // Stat slots (groups 100-103 / 200-203, shadows +1000) can be dragged in the Free layout.
+      // Stat slots: groups 100-103 (1-4), 200-203 (5-8), 900-907 (9-16); shadows are +1000.
       const base = g.groupId >= 1000 ? g.groupId - 1000 : g.groupId;
-      if (free && ((base >= 100 && base <= 103) || (base >= 200 && base <= 203))) {
-        d.dataset.slot = base < 200 ? base - 100 : base - 200 + 4;
+      const slotOf = base >= 100 && base <= 103 ? base - 100 : base >= 200 && base <= 203 ? base - 200 + 4 : base >= 900 && base <= 907 ? base - 900 + 8 : -1;
+      if (free && slotOf >= 0) {
+        d.dataset.slot = slotOf;
         if (g.groupId < 1000) d.classList.add('ov-drag');
         if (g.groupId < 1000 && Number(d.dataset.slot) === selSlot) d.classList.add('selected');
       }
@@ -1625,7 +1628,7 @@ const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice
 
 // The picked stat's own colour and size (Free layout).
 function renderSelBar(st) {
-  const items = Overlay.slots(pageItems(editPage), 8);
+  const items = Overlay.slots(pageItems(editPage), Overlay.MAX_SLOTS);
   if (st.preset !== 'free' || selSlot === null || !items[selSlot]) {
     $('selBar').hidden = true;
     if (st.preset !== 'free') selSlot = null;

@@ -88,10 +88,13 @@
     left: { name: 'Left column', max: 4, slotted: true },
     right: { name: 'Right column', max: 4, slotted: true },
     row: { name: 'Bottom row', max: 4 },
-    // Free: 8 slots, each drawn wherever it was dragged to (overlayStyle.positions), else where Two columns puts it.
-    free: { name: 'Free', max: 8, slotted: true }
+    // Free: 16 slots, each drawn wherever it was dragged to (overlayStyle.positions), else at a default spot
+    // (1-8 where Two columns puts them, 9-16 in two middle columns). The cooler draws 32 stat groups fine
+    // (tested), so 16 stats still fit with the shadow effect's copies.
+    free: { name: 'Free', max: 16, slotted: true }
   };
   const EFFECTS = ['none', 'shadow', 'box'];
+  const MAX_SLOTS = 16;
 
   const fmtRate = (bytesPerSec) => {
     const b = Math.max(0, Number(bytesPerSec) || 0);
@@ -283,9 +286,9 @@
     // Text effect for readability over bright videos: a dark drop shadow, or a dark box behind the text.
     effect: EFFECTS.includes(st.effect) ? st.effect : 'none',
     // Free layout: per slot { x, y, align } (x is the left edge, centre or right edge, by align), or null.
-    positions: Array.from({ length: 8 }, (_, i) => cleanPos((st.positions || [])[i])),
+    positions: Array.from({ length: MAX_SLOTS }, (_, i) => cleanPos((st.positions || [])[i])),
     // Free layout: per slot { color: '#rrggbb' | null, size: 50-250 (% of the overall size) | null }.
-    slotStyle: Array.from({ length: 8 }, (_, i) => cleanSlotStyle((st.slotStyle || [])[i]))
+    slotStyle: Array.from({ length: MAX_SLOTS }, (_, i) => cleanSlotStyle((st.slotStyle || [])[i]))
   });
   function cleanSlotStyle(o) {
     if (!o || typeof o !== 'object') return null;
@@ -510,7 +513,10 @@
       }
       case 'free': {
         const p = st.positions?.[i];
-        return p ? boxAt(p) : slot(i, n, { ...st, preset: 'columns' });
+        if (p) return boxAt(p);
+        if (i < 8) return slot(i, n, { ...st, preset: 'columns' });
+        // 9-12 and 13-16: two centred columns between the left and right ones.
+        return boxAt({ x: i < 12 ? 750 : 1490, y: ys[(i - 8) % 4], align: 'Center' });
       }
       default:
         return i < 4 ? { x: MARGIN_X, y: ys[i], width: 1000, align: 'Left' } : { x: W / 2 + MARGIN_X, y: ys[i - 4], width: 1000, align: 'Right' };
@@ -531,13 +537,14 @@
   }
   /** Slot i's current anchor in the Free layout: { x, y, align }. */
   function anchorOf(i, st) {
-    const b = slot(i, 8, { ...st, preset: 'free' });
+    const b = slot(i, MAX_SLOTS, { ...st, preset: 'free' });
     return { x: b.align === 'Right' ? b.x + b.width : b.align === 'Center' ? b.x + b.width / 2 : b.x, y: b.y, align: b.align };
   }
 
   // Group/label IDs per slot: same numbering as before (100-103 left, 200-203 right).
+  // Free-layout slots 9-16 use groups 900-907 (shadows 1900-1907).
   function ids(i) {
-    const groupId = i < 4 ? 100 + i : 200 + (i - 4);
+    const groupId = i < 4 ? 100 + i : i < 8 ? 200 + (i - 4) : 900 + (i - 8);
     return { groupId, title: groupId * 10 + 1, value: groupId * 10 + 2, unit: groupId * 10 + 3 };
   }
 
@@ -686,7 +693,7 @@
   const api = {
     ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, pageStyle, pageSettings, TEMP_ITEMS,
-    bannerGroups, placed, slots, trimSlots, compact, SENSOR_COUNT, SMART_COUNT, SMART_NAMES, SMART_WHEN, SMART_DEFAULT, smartPick, usedNames, CLOCK_DEFAULTS, clockOptions, fmtTime, fmtDate, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, placed, slots, trimSlots, compact, MAX_SLOTS, SENSOR_COUNT, SMART_COUNT, SMART_NAMES, SMART_WHEN, SMART_DEFAULT, smartPick, usedNames, CLOCK_DEFAULTS, clockOptions, fmtTime, fmtDate, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;

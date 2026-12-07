@@ -24,7 +24,7 @@ software is needed or included.
   headset, uptime, game time, microphone state, Twitch viewers and followers (or YouTube subscribers), and up
   to 8 of any sensor LibreHardwareMonitor can read (SSD, motherboard, RAM, case fans...). Stats are picked
   per slot from a grouped dropdown, and any slot can be left empty (L1, L2 and L4, say). Choose a layout preset
-  (or **Free**, where you drag each stat anywhere on the preview with snap guides and arrow-key nudging, and give
+  (or **Free**, with up to 16 stats you drag anywhere on the preview with snap guides and arrow-key nudging, and give
   each stat its own colour and size), **Smart** stats that show one thing while a game runs, music plays or the
   GPU is busy and another the rest of the time, 12/24-hour clock with optional seconds and five date styles, a text shadow or dark box for busy videos, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
   plus CPU/GPU brand badges. Temperatures can fade from cool to hot colours, and up to 5 stat pages can take
