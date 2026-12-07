@@ -1,6 +1,6 @@
 {
   "name": "frosted-aio",
-  "version": "2.9.0",
+  "version": "2.9.1",
   "description": "Unofficial control app for TRYX Panorama AIO coolers: pump-screen media, stats overlay, fan curve. Not affiliated with TRYX.",
   "author": "Frosty9999",
   "license": "MIT",

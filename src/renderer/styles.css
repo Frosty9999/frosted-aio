@@ -677,3 +677,7 @@ button.primary:hover { filter: brightness(1.08); }
 .sel-bar input[type="range"] { width: 140px; }
 .sel-bar .hint { margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; text-align: right; }
 .sel-bar { flex-wrap: nowrap; }
+
+/* Free layout: "Show N more" for stats 9-16 */
+.more-stats { background: none; border: 1px dashed var(--line); border-radius: 9px; color: var(--muted); font-size: 12px; padding: 5px 8px; text-align: center; }
+.more-stats:hover { color: var(--text); border-color: var(--faint); }

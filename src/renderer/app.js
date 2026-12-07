@@ -1196,16 +1196,34 @@ function renderOverlay() {
   box.classList.toggle('one', st.preset !== 'columns');
   if (st.preset === 'free') {
     // Free: order doesn't matter (each stat sits where it was dragged), so just the stats and one dropdown.
+    // Stats 9-16 fold away under "Show more" so the list stays short.
     const list = editSlots(st);
     const col = column('');
-    list.forEach((name, k) => {
-      if (!name) return;
+    const freeChip = (name, k) => {
       const c = chip(name, k, true, true);
       c.querySelectorAll('button.arrow').forEach((b) => b.remove());
-      col.append(c);
-    });
+      return c;
+    };
+    list.slice(0, 8).forEach((name, k) => name && col.append(freeChip(name, k)));
+    const extra = list.slice(8).map((name, k) => [name, k + 8]).filter(([name]) => name);
+    if (extra.length) {
+      const more = document.createElement('button');
+      more.className = 'more-stats';
+      more.textContent = freeMore ? 'Show fewer ▴' : `Show ${extra.length} more ▾`;
+      more.onclick = () => {
+        freeMore = !freeMore;
+        renderOverlay();
+      };
+      col.append(more);
+      if (freeMore) for (const [name, k] of extra) col.append(freeChip(name, k));
+    }
     const free = list.indexOf('');
-    if (free >= 0) col.append(addSelect(shown, (name) => addStat(name, st, free)));
+    if (free >= 0) {
+      col.append(addSelect(shown, (name) => {
+        if (free >= 8) freeMore = true; // show the stat just added
+        addStat(name, st, free);
+      }));
+    }
     box.replaceChildren(col);
   } else if (slotted(st)) {
     const list = editSlots(st);
@@ -1426,6 +1444,7 @@ document.querySelectorAll('[data-media]').forEach((b) => (b.onclick = () => api.
 // Draws exactly the label groups the cooler gets (Overlay.groups), scaled from 2240x1080 to the preview.
 let previewDrag = null; // a stat being dragged on the preview (Free layout)
 let selSlot = null; // the stat picked on the preview (Free layout): its own colour/size, arrow keys move it
+let freeMore = false; // Free layout: stats 9-16 shown in the list
 function renderOverlayPreview(color = s.textColor) {
   if (previewDrag) return; // don't redraw under the pointer
   const box = $('overlayPreview');
