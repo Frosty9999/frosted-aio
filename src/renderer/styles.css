@@ -305,6 +305,10 @@ button.ghost:disabled { opacity: 0.4; cursor: default; }
 }
 .text-in { flex: 1; min-width: 0; }
 select { padding-right: 6px; cursor: pointer; }
+/* The open list of every dropdown: dark with readable text (Windows otherwise draws it white). */
+select option, select optgroup { background: var(--panel-2); color: var(--text); }
+select optgroup { color: var(--muted); font-weight: 600; }
+select option:disabled { color: var(--faint); }
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); font-size: 13px; }
 .check input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
 
@@ -577,7 +581,7 @@ button.ghost.danger:hover { color: #f5a3a3; border-color: rgba(240, 107, 107, 0.
 .chip-stat .label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chip-stat button { background: none; border: 0; color: inherit; padding: 0 3px; font-size: 14px; line-height: 1; opacity: 0.65; }
 .chip-stat button:hover { opacity: 1; }
-.add-stat { width: 100%; font-size: 12.5px; padding: 5px 8px; border: 1px dashed var(--line); border-radius: 9px; background: none; color: var(--muted); }
+.add-stat { width: 100%; font-size: 12.5px; padding: 5px 8px; border: 1px dashed var(--line); border-radius: 9px; background: var(--bg); color: var(--muted); }
 .add-stat:hover { border-color: var(--faint); color: var(--text); }
 .slot-empty { height: 6px; }
 /* Columns stacked (Left above Right) so names fit; arrows show on hover. */
