@@ -876,7 +876,7 @@ async function loadSensorList() {
 const sensorText = (x) => `${x.name} (${x.hw})`;
 function renderSensorCells() {
   const used = Array.from({ length: Overlay.SENSOR_COUNT }, (_, i) => i).filter((i) => usedAnywhere(`Sensor ${i + 1}`));
-  $('sensorCells').hidden = !used.length;
+  $('sensorCard').hidden = !used.length;
   if (!used.length) return;
   if (sensorList === null) {
     sensorList = [];
@@ -887,7 +887,7 @@ function renderSensorCells() {
     const row = document.createElement('div');
     row.className = 'sensor-row';
     const tag = document.createElement('span');
-    tag.className = 'color-label';
+    tag.className = 'sensor-tag';
     tag.textContent = `Sensor ${i + 1}`;
     const sel = document.createElement('select');
     sel.setAttribute('aria-label', `Sensor ${i + 1}`);
@@ -914,7 +914,8 @@ function renderSensorCells() {
     label.type = 'text';
     label.className = 'text-in';
     label.maxLength = 22;
-    label.placeholder = 'Label';
+    label.placeholder = 'Label on screen';
+    label.setAttribute('aria-label', `Sensor ${i + 1} label`);
     label.value = it.label || '';
     let t;
     label.oninput = () => {
@@ -930,13 +931,9 @@ function renderSensorCells() {
   });
   const focused = document.activeElement;
   if (focused && $('sensorCells').contains(focused) && focused.tagName === 'INPUT') return; // don't rebuild while typing
-  const refresh = document.createElement('button');
-  refresh.className = 'ghost small';
-  refresh.textContent = 'Refresh list';
-  refresh.onclick = loadSensorList;
-  rows[rows.length - 1].append(refresh);
   $('sensorCells').replaceChildren(...rows);
 }
+$('sensorRefresh').onclick = () => loadSensorList();
 
 // Streaming: platform, channel and (YouTube only) the user's own API key.
 function renderStream() {

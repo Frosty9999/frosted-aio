@@ -251,7 +251,6 @@
                 <select id="batteryDevice" aria-label="Battery device"></select>
                 <span class="hint inline" id="batteryHint"></span>
               </div>
-              <div class="style-cell grow sensor-cells" id="sensorCells" hidden></div>
               <div class="style-cell grow stream-cell" id="streamCell" hidden>
                 <span class="color-label">Streaming</span>
                 <select id="streamPlatform" aria-label="Platform">
@@ -266,6 +265,15 @@
                 <span class="color-label">FPS</span>
                 <span class="hint inline" id="fpsHint">The frame rate of the game or program in front, measured with Intel PresentMon.</span>
               </div>
+            </div>
+
+            <div class="np-card sensor-card" id="sensorCard" hidden>
+              <div class="sensor-head">
+                <span class="color-label">Sensors on screen</span>
+                <span class="hint inline">Choose what each Sensor stat reads and the label shown above it.</span>
+                <button class="ghost small" id="sensorRefresh">Refresh list</button>
+              </div>
+              <div class="sensor-grid" id="sensorCells"></div>
             </div>
 
             <div class="np-card mic-card">

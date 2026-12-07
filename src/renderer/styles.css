@@ -552,10 +552,15 @@ button.ghost.danger:hover { color: #f5a3a3; border-color: rgba(240, 107, 107, 0.
 
 /* 2.5.0: sensors, mic banner, lock, pump */
 .night-grid { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
-.sensor-cells { display: flex; flex-direction: column; gap: 8px; }
-.sensor-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.sensor-row select { max-width: 340px; }
-.sensor-row .text-in { width: 140px; }
+/* Sensors on screen: one row per Sensor stat placed (tag | sensor | label). */
+.sensor-card { margin-bottom: 12px; }
+.sensor-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sensor-head .hint { flex: 1; min-width: 0; }
+.sensor-grid { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(120px, 200px); gap: 8px 10px; align-items: center; }
+.sensor-row { display: contents; }
+.sensor-row select { width: 100%; min-width: 0; }
+.sensor-row .text-in { width: 100%; }
+.sensor-tag { font-size: 11px; font-weight: 700; color: var(--bg); background: var(--accent); border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
 .mic-card { margin-bottom: 12px; }
 .mic-card .hint { margin: 8px 0 0; }
 .mic-card .on-air { color: #f5a3a3; }
