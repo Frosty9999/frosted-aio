@@ -340,6 +340,11 @@
   const pagesOptions = (o) => {
     const p = { ...PAGES_DEFAULTS, ...(o || {}) };
     p.pages = (Array.isArray(p.pages) ? p.pages : []).filter(Array.isArray).slice(0, 4);
+    // Free layout per extra page: free[k] = { positions, slotStyle } for pages[k] (page 1 keeps its own in overlayStyle).
+    p.free = p.pages.map((_, k) => {
+      const f = Array.isArray(p.free) ? p.free[k] : null;
+      return f && typeof f === 'object' ? { positions: Array.isArray(f.positions) ? f.positions : [], slotStyle: Array.isArray(f.slotStyle) ? f.slotStyle : [] } : null;
+    });
     p.seconds = Math.max(3, Math.min(120, Number(p.seconds) || 10));
     return p;
   };
@@ -350,11 +355,19 @@
     const p = pagesOptions(settings.overlayPages);
     return p.enabled ? 1 + p.pages.length : 1;
   };
-  /** The settings with page `index` as the overlay. */
+  /** Page i's overlay style: the shared one, with that page's own Free-layout positions and stat styles. */
+  const pageStyle = (settings, i) => {
+    if (!i) return settings.overlayStyle;
+    const f = pagesOptions(settings.overlayPages).free[i - 1];
+    return { ...(settings.overlayStyle || {}), positions: f?.positions || [], slotStyle: f?.slotStyle || [] };
+  };
+  /** The settings with page i (0 = page 1) as the overlay, whether or not pages take turns. */
+  const pageSettings = (settings, i) => (i ? { ...settings, overlay: allPages(settings)[i] || [], overlayStyle: pageStyle(settings, i) } : settings);
+  /** The settings with page `index` as the overlay (pages that take turns). */
   const withPage = (settings, index) => {
     const n = pageCount(settings);
     const i = ((Number(index) || 0) % n + n) % n;
-    return i === 0 ? settings : { ...settings, overlay: allPages(settings)[i] };
+    return pageSettings(settings, i);
   };
 
   // ---------- banners ----------
@@ -672,7 +685,7 @@
 
   const api = {
     ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
-    tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
+    tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, pageStyle, pageSettings, TEMP_ITEMS,
     bannerGroups, placed, slots, trimSlots, compact, SENSOR_COUNT, SMART_COUNT, SMART_NAMES, SMART_WHEN, SMART_DEFAULT, smartPick, usedNames, CLOCK_DEFAULTS, clockOptions, fmtTime, fmtDate, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

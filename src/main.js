@@ -375,7 +375,7 @@ function mediaCommand(cmd) {
 const ALERT_COLOR = '#ff4d4d';
 // The page being shown (overlay pages), then red text during an alert (which also replaces the temperature colours).
 function overlaySettings() {
-  let s = peekPage !== null ? { ...settings, overlay: Overlay.allPages(settings)[peekPage] || settings.overlay } : Overlay.withPage(settings, pageIndex);
+  let s = peekPage !== null ? Overlay.pageSettings(settings, peekPage) : Overlay.withPage(settings, pageIndex);
   if (lockedNow()) {
     // Locked: just the time and date along the bottom.
     s = { ...s, overlay: ['Clock', 'Date'], overlayStyle: { ...Overlay.style(s.overlayStyle), preset: 'row' }, nowPlaying: { ...s.nowPlaying, enabled: false }, badges: { cpu: false, gpu: false } };

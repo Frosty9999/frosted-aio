@@ -757,6 +757,17 @@ const PRESET_HINTS = {
 let editPage = 0;
 const pagesOpt = () => Overlay.pagesOptions(s.overlayPages);
 const pageItems = (i) => (i === 0 ? s.overlay : pagesOpt().pages[i - 1] || []);
+// The Free-layout style (positions, each stat's colour/size) of the page being edited.
+const editStyle = () => Overlay.style(Overlay.pageStyle(s, editPage));
+// The settings change that gives the page being edited these Free-layout values ({ positions } / { slotStyle }).
+function freePatch(patch) {
+  if (editPage === 0) return { overlayStyle: { ...Overlay.style(s.overlayStyle), ...patch } };
+  const p = pagesOpt();
+  const free = p.free.map((f) => (f ? { ...f } : null));
+  free[editPage - 1] = { positions: [], slotStyle: [], ...(free[editPage - 1] || {}), ...patch };
+  return { overlayPages: { ...p, free } };
+}
+const saveFree = (patch) => save('overlay', freePatch(patch));
 function savePage(i, items) {
   if (i === 0) return save('overlay', { overlay: items });
   const p = pagesOpt();
@@ -792,12 +803,13 @@ function renderPages() {
       x.onclick = (e) => {
         e.stopPropagation();
         if (editPage >= i) editPage = Math.max(0, editPage - 1);
-        save('overlay', { overlayPages: { ...p, pages: p.pages.filter((_, k) => k !== i - 1) } });
+        save('overlay', { overlayPages: { ...p, pages: p.pages.filter((_, k) => k !== i - 1), free: p.free.filter((_, k) => k !== i - 1) } });
       };
       b.append(x);
     }
     b.onclick = () => {
       editPage = i;
+      selSlot = null;
       renderOverlay();
     };
     return b;
@@ -1241,7 +1253,7 @@ function renderOverlayStyle(st) {
   $('ovSizeVal').textContent = `${st.size}%`;
   $('ovTitles').checked = st.titles;
   seg($('ovEffect'), st.effect, (v) => save('overlay', { overlayStyle: { ...Overlay.style(s.overlayStyle), effect: v } }));
-  $('ovResetPos').hidden = st.preset !== 'free' || !st.positions.some(Boolean);
+  $('ovResetPos').hidden = st.preset !== 'free' || !editStyle().positions.some(Boolean);
   if (document.activeElement !== $('customText')) $('customText').value = s.customText || '';
 }
 
@@ -1291,7 +1303,7 @@ $('ovSize').oninput = (e) => {
   clearTimeout(sizeTimer);
   sizeTimer = setTimeout(() => save('overlay', { overlayStyle: s.overlayStyle }), 250);
 };
-$('ovResetPos').onclick = () => save('overlay', { overlayStyle: { ...Overlay.style(s.overlayStyle), positions: [] } });
+$('ovResetPos').onclick = () => saveFree({ positions: [] });
 $('ovTitles').onchange = (e) => save('overlay', { overlayStyle: { ...Overlay.style(s.overlayStyle), titles: e.target.checked } });
 let textTimer;
 $('customText').oninput = (e) => {
@@ -1575,11 +1587,11 @@ const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice
     const snapX = (v) => (d.snapX ? Math.round(v) : Math.round(v / GRID) * GRID);
     const snapY = (v) => (d.snapY ? Math.round(v) : Math.round(v / GRID) * GRID);
     const x = snapX(align === 'Left' ? L : align === 'Right' ? R : mid);
-    const st = Overlay.style(s.overlayStyle);
+    const st = editStyle();
     const y = snapY(Overlay.anchorOf(d.slotIdx, st).y + d.dy * sy);
     const positions = st.positions.map((p, i) => p || Overlay.anchorOf(i, st));
     positions[d.slotIdx] = { x: Math.max(0, Math.min(Overlay.W, x)), y: Math.max(0, Math.min(Overlay.H - 60, y)), align };
-    save('overlay', { overlayStyle: { ...st, positions } });
+    saveFree({ positions });
   };
   box.addEventListener('pointerup', drop);
   box.addEventListener('pointercancel', drop);
@@ -1598,15 +1610,16 @@ const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice
     const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
     if (!move) return;
     e.preventDefault();
-    const st = Overlay.style(s.overlayStyle);
+    const st = editStyle();
     const positions = st.positions.map((p, i) => p || Overlay.anchorOf(i, st));
     const p = positions[selSlot];
     positions[selSlot] = { ...p, x: Math.max(0, Math.min(Overlay.W, p.x + move[0])), y: Math.max(0, Math.min(Overlay.H - 60, p.y + move[1])) };
     // Show it at once; save (and send to the cooler) when the keys stop.
-    s = { ...s, overlayStyle: { ...st, positions } };
+    const patch = freePatch({ positions });
+    s = { ...s, ...patch };
     renderOverlayPreview();
     clearTimeout(nudgeTimer);
-    nudgeTimer = setTimeout(() => save('overlay', { overlayStyle: Overlay.style(s.overlayStyle) }), 350);
+    nudgeTimer = setTimeout(() => save('overlay', freePatch({ positions: editStyle().positions })), 350);
   });
 })();
 
@@ -1618,7 +1631,7 @@ function renderSelBar(st) {
     if (st.preset !== 'free') selSlot = null;
     return;
   }
-  const own = st.slotStyle[selSlot] || {};
+  const own = editStyle().slotStyle[selSlot] || {};
   $('selBar').hidden = false;
   $('selName').textContent = `${selSlot + 1} · ${Overlay.ITEMS[items[selSlot]].short}`;
   if (document.activeElement !== $('selColor')) $('selColor').value = own.color || normalizeHex(s.textColor) || '#dcdcdc';
@@ -1628,10 +1641,9 @@ function renderSelBar(st) {
   $('selReset').disabled = !own.color && !own.size;
 }
 function saveSlotStyle(patch) {
-  const st = Overlay.style(s.overlayStyle);
-  const slotStyle = st.slotStyle.map((x) => (x ? { ...x } : null));
+  const slotStyle = editStyle().slotStyle.map((x) => (x ? { ...x } : null));
   slotStyle[selSlot] = patch === null ? null : { ...(slotStyle[selSlot] || {}), ...patch };
-  return save('overlay', { overlayStyle: { ...st, slotStyle } });
+  return saveFree({ slotStyle });
 }
 {
   let tc;
