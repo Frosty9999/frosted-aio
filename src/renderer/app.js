@@ -706,9 +706,9 @@ function slotTag(i, preset) {
   return `${i + 1}`;
 }
 const PRESET_HINTS = {
-  columns: 'Click a stat’s L/R tag to move it to the other column. The arrows change the order.',
-  left: 'Up to 4 stats, top to bottom in the left column.',
-  right: 'Up to 4 stats, top to bottom in the right column.',
+  columns: 'Fill any slot you like; empty ones stay blank on the screen. Click a stat’s L/R tag to swap it to the other column, and the arrows move it up or down a slot.',
+  left: 'Up to 4 stats in the left column. Fill any slot you like; empty ones stay blank.',
+  right: 'Up to 4 stats in the right column. Fill any slot you like; empty ones stay blank.',
   row: 'Up to 4 stats across the bottom, left to right.'
 };
 
@@ -949,34 +949,48 @@ function showMicState(st) {
 }
 $('micBanner').onchange = (e) => save('mic', { mic: { ...s.mic, banner: e.target.checked } });
 
-// Adds (to a column, in "Two columns") or removes a stat on the page being edited.
-function addStat(name, st, side) {
+// Editing the stats on the page being edited. Column layouts work on fixed slots (any slot can be filled
+// or empty); the bottom row is a plain list.
+const slotted = (st) => !!Overlay.PRESETS[st.preset].slotted;
+const editSlots = (st) => Overlay.slots(pageItems(editPage), Overlay.PRESETS[st.preset].max);
+const saveSlots = (list) => savePage(editPage, Overlay.trimSlots(list));
+function addStat(name, st, slotIdx) {
   const items = pageItems(editPage);
-  if (st.preset !== 'columns') return savePage(editPage, [...items.filter((n) => Overlay.ITEMS[n]).slice(0, Overlay.PRESETS[st.preset].max), name]);
-  const { left, right } = Overlay.columns(items);
-  (side === 'right' ? right : left).push(name);
-  return savePage(editPage, Overlay.fromColumns(left, right));
+  if (!slotted(st)) return savePage(editPage, [...items.filter((n) => Overlay.ITEMS[n]).slice(0, Overlay.PRESETS[st.preset].max), name]);
+  const list = editSlots(st);
+  list[slotIdx] = name;
+  return saveSlots(list);
 }
 function removeStat(name, st) {
-  const items = pageItems(editPage);
-  if (st.preset !== 'columns') return savePage(editPage, items.filter((n) => Overlay.ITEMS[n] && n !== name));
-  const { left, right } = Overlay.columns(items);
-  return savePage(editPage, Overlay.fromColumns(left.filter((x) => x !== name), right.filter((x) => x !== name)));
+  if (!slotted(st)) return savePage(editPage, pageItems(editPage).filter((n) => Overlay.ITEMS[n] && n !== name));
+  return saveSlots(editSlots(st).map((n) => (n === name ? '' : n)));
 }
-// Moves a stat one place up or down within its column (or list).
+// Moves a stat one slot up or down: in a column layout into the next slot (empty or not, swapping places),
+// in the bottom row one place along.
 function nudgeStat(name, st, dir) {
-  const items = pageItems(editPage);
-  const swap = (list) => {
+  if (!slotted(st)) {
+    const list = pageItems(editPage).filter((n) => Overlay.ITEMS[n]);
     const i = list.indexOf(name);
     const j = i + dir;
-    if (i < 0 || j < 0 || j >= list.length) return list;
-    const out = [...list];
-    [out[i], out[j]] = [out[j], out[i]];
-    return out;
-  };
-  if (st.preset !== 'columns') return savePage(editPage, swap(items.filter((n) => Overlay.ITEMS[n])));
-  const { left, right } = Overlay.columns(items);
-  return savePage(editPage, Overlay.fromColumns(swap(left), swap(right)));
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    return savePage(editPage, list);
+  }
+  const list = editSlots(st);
+  const i = list.indexOf(name);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length || Math.floor(i / 4) !== Math.floor(j / 4)) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  return saveSlots(list);
+}
+// "Two columns": moves a stat to the same row of the other column (swapping with what's there).
+function moveStat(name, st) {
+  const list = editSlots(st);
+  const i = list.indexOf(name);
+  if (i < 0) return;
+  const j = i < 4 ? i + 4 : i - 4;
+  [list[i], list[j]] = [list[j], list[i]];
+  return saveSlots(list);
 }
 
 // The "+ Add stat" dropdown, grouped, without the stats already on this page.
@@ -1002,30 +1016,28 @@ function addSelect(used, onPick) {
   sel.onchange = () => sel.value && onPick(sel.value);
   return sel;
 }
-function moveStat(name) {
-  const { left, right } = Overlay.columns(pageItems(editPage));
-  if (left.includes(name) && right.length < 4) return savePage(editPage, Overlay.fromColumns(left.filter((x) => x !== name), [...right, name]));
-  if (right.includes(name) && left.length < 4) return savePage(editPage, Overlay.fromColumns([...left, name], right.filter((x) => x !== name)));
-}
-
 function renderOverlay() {
   const st = Overlay.style(s.overlayStyle);
   const max = Overlay.PRESETS[st.preset].max;
   renderPages();
   const placedNow = Overlay.placed(pageItems(editPage), st);
   const shown = placedNow.map((p) => p.name);
-  const cols = Overlay.columns(pageItems(editPage));
-  const chip = (name, idx, colLen, pos) => {
-    const d = document.createElement('div');
-    d.className = 'chip-stat';
-    d.dataset.stat = name;
+  const tag = (idx) => {
     const n = document.createElement('span');
     n.className = 'n';
     n.textContent = slotTag(idx, st.preset);
-    if (st.preset === 'columns' && (idx < 4 ? cols.right.length < 4 : cols.left.length < 4)) {
+    return n;
+  };
+  // A placed stat. idx: its slot (column layouts) or place; first/last hide the up/down arrows.
+  const chip = (name, idx, first, last) => {
+    const d = document.createElement('div');
+    d.className = 'chip-stat';
+    d.dataset.stat = name;
+    const n = tag(idx);
+    if (st.preset === 'columns') {
       n.classList.add('movable');
       n.title = `Move to the ${idx < 4 ? 'right' : 'left'} column`;
-      n.onclick = () => moveStat(name);
+      n.onclick = () => moveStat(name, st);
     }
     const label = document.createElement('span');
     label.className = 'label';
@@ -1041,23 +1053,44 @@ function renderOverlay() {
       return b;
     };
     d.append(n, label,
-      btn('↑', 'Move up', () => nudgeStat(name, st, -1), pos === 0),
-      btn('↓', 'Move down', () => nudgeStat(name, st, 1), pos === colLen - 1),
+      btn('↑', 'Move up', () => nudgeStat(name, st, -1), first),
+      btn('↓', 'Move down', () => nudgeStat(name, st, 1), last),
       btn('×', 'Remove', () => removeStat(name, st)));
     return d;
   };
-  const column = (title, list, baseIdx, limit, side) => {
+  // An empty slot in a column layout: its tag and a dropdown to fill it.
+  const emptySlot = (idx) => {
+    const d = document.createElement('div');
+    d.className = 'slot-empty';
+    d.dataset.slot = idx;
+    const sel = addSelect(shown, (name) => addStat(name, st, idx));
+    sel.setAttribute('aria-label', `Add a stat to ${slotTag(idx, st.preset)}`);
+    d.append(tag(idx), sel);
+    return d;
+  };
+  const column = (title) => {
     const col = document.createElement('div');
     col.className = 'slot-col';
     if (title) col.append(Object.assign(document.createElement('h5'), { textContent: title }));
-    list.forEach((name, k) => col.append(chip(name, baseIdx + k, list.length, k)));
-    if (list.length < limit) col.append(addSelect(shown, (name) => addStat(name, st, side)));
+    return col;
+  };
+  const slotColumn = (title, list, base) => {
+    const col = column(title);
+    list.forEach((name, k) => col.append(name ? chip(name, base + k, k === 0, k === list.length - 1) : emptySlot(base + k)));
     return col;
   };
   const box = $('overlay');
   box.classList.toggle('one', st.preset !== 'columns');
-  if (st.preset === 'columns') box.replaceChildren(column('Left', cols.left, 0, 4, 'left'), column('Right', cols.right, 4, 4, 'right'));
-  else box.replaceChildren(column('', shown, 0, max));
+  if (slotted(st)) {
+    const list = editSlots(st);
+    if (st.preset === 'columns') box.replaceChildren(slotColumn('Left', list.slice(0, 4), 0), slotColumn('Right', list.slice(4, 8), 4));
+    else box.replaceChildren(slotColumn('', list, 0));
+  } else {
+    const col = column('');
+    shown.forEach((name, k) => col.append(chip(name, k, k === 0, k === shown.length - 1)));
+    if (shown.length < max) col.append(addSelect(shown, (name) => addStat(name, st)));
+    box.replaceChildren(col);
+  }
   $('overlayCount').textContent = `${shown.length} / ${max}`;
   $('overlayHint').textContent = PRESET_HINTS[st.preset];
   $('customTextCell').hidden = !usedAnywhere('Custom Text');
@@ -1081,8 +1114,8 @@ function renderOverlayStyle(st) {
     // Switching to a 4-item layout keeps the first 4 picks.
     const max = Overlay.PRESETS[v].max;
     const p = pagesOpt();
-    // Leaving "Two columns" drops the empty slots; the stats keep their order (left column first).
-    const fit = (list) => (v === 'columns' && st.preset === 'columns' ? list : Overlay.compact(list).slice(0, max));
+    // Changing layout drops the empty slots; the stats keep their order (left column first).
+    const fit = (list) => (v === st.preset ? list : Overlay.compact(list).slice(0, max));
     save('overlay', { overlayStyle: { ...st, preset: v }, overlay: fit(s.overlay), overlayPages: { ...p, pages: p.pages.map(fit) } });
   });
   renderFontPicker(st);

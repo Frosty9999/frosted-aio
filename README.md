@@ -20,7 +20,7 @@ software is needed or included.
   fan %, clock, date, custom text, the game's FPS and frame time, the battery of a Bluetooth controller or
   headset, uptime, game time, microphone state, Twitch viewers and followers (or YouTube subscribers), and up
   to 3 of any sensor LibreHardwareMonitor can read (SSD, motherboard, RAM, case fans...). Stats are picked
-  per column from a grouped dropdown. Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
+  per slot from a grouped dropdown, and any slot can be left empty (L1, L2 and L4, say). Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
   plus CPU/GPU brand badges. Temperatures can fade from cool to hot colours, and up to 5 stat pages can take
   turns on the screen.
 - **Now Playing:** the song Windows' media controls report (Spotify, browsers and more), as a centred line at

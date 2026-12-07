@@ -54,9 +54,9 @@
   }
 
   const PRESETS = {
-    columns: { name: 'Two columns', max: 8 },
-    left: { name: 'Left column', max: 4 },
-    right: { name: 'Right column', max: 4 },
+    columns: { name: 'Two columns', max: 8, slotted: true },
+    left: { name: 'Left column', max: 4, slotted: true },
+    right: { name: 'Right column', max: 4, slotted: true },
     row: { name: 'Bottom row', max: 4 }
   };
 
@@ -411,26 +411,25 @@
     return { groupId, title: groupId * 10 + 1, value: groupId * 10 + 2, unit: groupId * 10 + 3 };
   }
 
-  // In "Two columns", the list is slots: 0-3 the left column, 4-7 the right, '' = empty slot. So the right
-  // column can be used before the left is full. Other layouts use the stats in order.
+  // In the column layouts the list is slots, '' = an empty slot, so any slot can be used on its own
+  // (L1, L2 and L4, say). "Two columns": 0-3 the left column, 4-7 the right. The bottom row uses the
+  // stats in order.
   /** [{ name, i }] with i the slot each stat is drawn in. */
   function placed(overlay, st) {
     const list = overlay || [];
-    if (st.preset === 'columns') return list.slice(0, 8).map((name, i) => ({ name, i })).filter((p) => ITEMS[p.name]);
+    if (PRESETS[st.preset].slotted) return list.slice(0, PRESETS[st.preset].max).map((name, i) => ({ name, i })).filter((p) => ITEMS[p.name]);
     return list.filter((n) => ITEMS[n]).slice(0, PRESETS[st.preset].max).map((name, i) => ({ name, i }));
   }
   function visibleItems(overlay, st) {
     return placed(overlay, st).map((p) => p.name);
   }
-  /** The two columns of a "Two columns" list. */
-  function columns(overlay) {
-    const list = overlay || [];
-    return { left: list.slice(0, 4).filter((n) => ITEMS[n]), right: list.slice(4, 8).filter((n) => ITEMS[n]) };
-  }
-  /** Back to the slot list: each column filled from the top, no trailing empty slots. */
-  function fromColumns(left, right) {
-    if (!right.length) return left.slice(0, 4);
-    return [...[0, 1, 2, 3].map((k) => left[k] || ''), ...right.slice(0, 4)];
+  /** A slot list of exactly max entries ('' = empty). */
+  const slots = (overlay, max) => Array.from({ length: max }, (_, i) => (ITEMS[(overlay || [])[i]] ? overlay[i] : ''));
+  /** A slot list as saved: no empty slots at the end. */
+  function trimSlots(list) {
+    const out = [...list];
+    while (out.length && !out[out.length - 1]) out.pop();
+    return out;
   }
   /** The stats in order, without empty slots (for switching to another layout). */
   const compact = (overlay) => (overlay || []).filter((n) => ITEMS[n]);
@@ -492,7 +491,7 @@
   const api = {
     ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
-    bannerGroups, placed, columns, fromColumns, compact, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, placed, slots, trimSlots, compact, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;
