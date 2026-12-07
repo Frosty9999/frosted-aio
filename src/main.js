@@ -4,7 +4,7 @@ const fs = require('fs');
 const { execFile, spawn } = require('child_process');
 const { CoolerClient } = require('./cooler');
 const { LocalSensors } = require('./sensors-local');
-const { convertMedia } = require('./media');
+const { convertMedia, describeMedia } = require('./media');
 const Overlay = require('./overlay');
 const { StatsHistory } = require('./history');
 const updater = require('./updater');
@@ -139,6 +139,8 @@ const DEFAULTS = {
   hotkeys: { toggleScreen: '', nextProfile: '', toggleNight: '', fanBoost: '', brightnessUp: '', brightnessDown: '', playPause: '', peek: '' },
   // Peek shortcut: show stat page `page` (0 = page 1) for `seconds`, then go back.
   peek: { page: 1, seconds: 10 },
+  // After a game closes: a summary card on the pump screen for `seconds`, for sessions of minMinutes or more.
+  gameSummary: { enabled: true, seconds: 30, minMinutes: 5 },
   // Phone remote: web page on the home network, signed in with a 6-digit PIN.
   remote: { enabled: false, port: 8457, pin: '' },
   closeToTray: true,
@@ -189,7 +191,7 @@ function loadSettings(from) {
   settings = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
   // Grouped settings: fill in any options added since the file was saved.
-  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
+  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek', 'gameSummary']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
@@ -292,7 +294,7 @@ function userConfig() {
 
 // ---------- stats overlay (layout and items live in overlay.js, shared with the preview) ----------
 
-const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners() });
+const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners(), summary: summaryShown() });
 
 // Big warnings drawn over everything: a stopped pump, a muted microphone.
 function banners() {
@@ -508,6 +510,106 @@ const gameInfo = () => {
   return game ? { app: game.app, seconds: (Date.now() - game.since) / 1000 } : null;
 };
 
+// ---------- game summary ----------
+// While a game runs: its frame times (from the FPS counter) and the hottest CPU/GPU readings. When it closes,
+// sessions of a few minutes or more get a summary card on the pump screen and a line in games.csv.
+
+// Programs the FPS counter sees that aren't games.
+const NOT_GAMES = /^(chrome|msedge|firefox|opera|brave|vivaldi|discord|spotify|steam|steamwebhelper|epicgameslauncher|battle\.net|code|devenv|explorer|teams|ms-teams|slack|obs64|obs|vlc|mpc-hc64|wallpaper(32|64)|lively|photoshop|premiere|afterfx|blender|resolve|frosted-aio|electron|applicationframehost|systemsettings|nvcontainer|nvidia app|radeonsoftware)$/i;
+const FRAME_BINS = 2001; // frame times in 0.1 ms steps up to 200 ms
+let session = null; // { app, start, lastSeen, fpsSum, fpsN, hist, cpuMax, gpuMax }
+let summary = null; // { id, app, seconds, avgFps, lowFps, cpuMax, gpuMax, ended }
+let summaryTimer = null;
+
+function trackSession() {
+  const g = game;
+  if (!settings.gameSummary.enabled || !g || NOT_GAMES.test(g.app)) {
+    if (session) endSession();
+    return;
+  }
+  if (session && session.app !== g.app) endSession();
+  session ||= { app: g.app, start: g.since, lastSeen: g.lastSeen, fpsSum: 0, fpsN: 0, hist: new Uint32Array(FRAME_BINS), cpuMax: null, gpuMax: null };
+  session.lastSeen = g.lastSeen;
+  const peak = (a, b) => (Number.isFinite(b) && b > 0 ? Math.max(a ?? b, b) : a);
+  session.cpuMax = peak(session.cpuMax, stats.cpu?.temperature);
+  session.gpuMax = peak(session.gpuMax, stats.gpu?.temperature);
+}
+function onFrames(app, list, fps) {
+  if (!session || app.toLowerCase() !== session.app.toLowerCase()) return;
+  session.fpsSum += fps;
+  session.fpsN++;
+  for (const ms of list) session.hist[Math.min(FRAME_BINS - 1, Math.round(ms * 10))]++;
+}
+// "1% low": the frame rate the slowest 1% of frames ran at (their shortest frame time).
+function lowFps(hist) {
+  let total = 0;
+  for (const n of hist) total += n;
+  if (total < 200) return null;
+  let acc = 0;
+  for (let b = hist.length - 1; b > 0; b--) {
+    acc += hist[b];
+    if (acc >= total * 0.01) return 1000 / (b / 10);
+  }
+  return null;
+}
+function endSession() {
+  const s = session;
+  session = null;
+  if (!s) return;
+  const seconds = Math.max(0, (s.lastSeen - s.start) / 1000);
+  if (seconds < settings.gameSummary.minMinutes * 60) return;
+  const sum = {
+    id: Date.now(), app: s.app, seconds, ended: Date.now(),
+    avgFps: s.fpsN >= 30 ? s.fpsSum / s.fpsN : null, lowFps: lowFps(s.hist), cpuMax: s.cpuMax, gpuMax: s.gpuMax
+  };
+  log('game summary:', JSON.stringify({ ...sum, seconds: Math.round(seconds) }));
+  saveGame(sum);
+  showSummary(sum);
+}
+function showSummary(sum) {
+  summary = sum;
+  clearTimeout(summaryTimer);
+  summaryTimer = setTimeout(() => {
+    summary = null;
+    if (bridge?.device) appliers.overlay();
+  }, Math.max(5, Number(settings.gameSummary.seconds) || 30) * 1000);
+  if (bridge?.device) appliers.overlay();
+}
+const summaryShown = () => (summary && !lockedNow() ? summary : null);
+
+// games.csv in the History folder: one line per session.
+const GAME_COLUMNS = ['ended', 'game', 'minutes', 'avg_fps', 'low_1pct_fps', 'cpu_peak_c', 'gpu_peak_c'];
+const gamesFile = () => path.join(historyDir(), 'games.csv');
+function saveGame(sum) {
+  try {
+    fs.mkdirSync(historyDir(), { recursive: true });
+    const file = gamesFile();
+    const r = (n, d = 0) => (Number.isFinite(n) ? n.toFixed(d) : '');
+    const d = new Date(sum.ended);
+    const pad = (n) => String(n).padStart(2, '0');
+    const when = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const row = [when, `"${String(sum.app).replace(/"/g, "'")}"`, r(sum.seconds / 60, 1), r(sum.avgFps), r(sum.lowFps), r(sum.cpuMax), r(sum.gpuMax)].join(',');
+    if (!fs.existsSync(file)) fs.writeFileSync(file, GAME_COLUMNS.join(',') + '\r\n');
+    fs.appendFileSync(file, row + '\r\n');
+    win?.webContents.send('games', readGames());
+  } catch (e) {
+    log('games.csv:', e.message);
+  }
+}
+/** Newest first: [{ ended, game, minutes, avgFps, lowFps, cpuMax, gpuMax }] */
+function readGames(max = 100) {
+  try {
+    const lines = fs.readFileSync(gamesFile(), 'utf8').split(/\r?\n/).slice(1).filter(Boolean);
+    const num = (v) => (v === '' || v === undefined ? null : Number(v));
+    return lines.slice(-max).reverse().map((l) => {
+      const m = l.match(/^([^,]*),"([^"]*)",([^,]*),([^,]*),([^,]*),([^,]*),([^,]*)$/);
+      return m && { ended: m[1], game: m[2], minutes: num(m[3]), avgFps: num(m[4]), lowFps: num(m[5]), cpuMax: num(m[6]), gpuMax: num(m[7]) };
+    }).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 // ---------- drive health (drives.js) ----------
 
 let driveList = null; // last result, null = not checked yet
@@ -658,9 +760,10 @@ function batteryShown() {
 }
 
 function updateHelpers() {
-  const wantFps = overlayUses('FPS', 'Frame Time') && !quitting;
+  const wantFps = (overlayUses('FPS', 'Frame Time') || settings.gameSummary.enabled) && !quitting;
   if (wantFps && !uiTest) {
     fpsMeter ||= new FpsMeter({ dir: vendorDir('presentmon'), script: unpackedScript('fps-foreground.ps1'), log });
+    fpsMeter.onFrames = onFrames;
     if (!fpsMeter.running) log('fps: starting PresentMon');
     fpsMeter.start();
   } else if (fpsMeter?.running) {
@@ -669,7 +772,7 @@ function updateHelpers() {
   }
   if ((settings.mic.banner || overlayUses('Microphone')) && !quitting) startMic();
   else stopMic();
-  const wantGame = overlayUses('Game Time') && !quitting;
+  const wantGame = (overlayUses('Game Time') || settings.gameSummary.enabled) && !quitting;
   if (wantGame && !gameTimer) {
     checkGame();
     gameTimer = setInterval(checkGame, 4000);
@@ -677,6 +780,7 @@ function updateHelpers() {
     clearInterval(gameTimer);
     gameTimer = null;
     game = null;
+    session = null;
   }
   watchSensors();
   scheduleStream();
@@ -922,6 +1026,7 @@ async function tick() {
     bridge.requestCoolerStatus();
   }
   checkAlerts();
+  trackSession();
   if (bridge?.device) {
     applyFan();
     applyNight();
@@ -938,7 +1043,7 @@ async function tick() {
 
 const liveStats = () => ({
   ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost,
-  micMuted, locked: lockedNow(), stream: streamInfo, game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
+  micMuted, locked: lockedNow(), stream: streamInfo, summary: summaryShown(), game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
   peeking: peekPage !== null,
   fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: peekPage ?? pageIndex, tempSteps, fanTune: fanTuner?.state || null
 });
@@ -1307,12 +1412,29 @@ function waitForTransmit(trackId, onPct) {
   });
 }
 
-// target: 'full' (whole screen) or 'left' / 'right' (one half of split screen)
-async function addMedia(target = 'full') {
+// Step 1 of adding: choose the file. Returns what the crop/trim window needs, or null if cancelled.
+async function pickMedia(target = 'full') {
+  if (uploading) throw new Error('Something is already being added.');
+  if (!uiTest && !bridge?.device) throw new Error('The cooler is not connected.');
+  const side = target === 'left' || target === 'right';
+  const pick = await dialog.showOpenDialog(win, {
+    title: side ? `Add an image, GIF or video for the ${target} side` : 'Add a video to your cooler',
+    properties: ['openFile'],
+    filters: side
+      ? [{ name: 'Images, GIFs and videos', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif', 'mp4', 'mov', 'mkv', 'webm', 'avi'] }]
+      : [{ name: 'Videos and GIFs', extensions: ['mp4', 'mov', 'mkv', 'webm', 'avi', 'gif'] }]
+  });
+  if (pick.canceled || !pick.filePaths[0]) return null;
+  return describeMedia(ffmpegDir(), pick.filePaths[0]);
+}
+
+// target: 'full' (whole screen) or 'left' / 'right' (one half of split screen).
+// edit: { src, crop: { x, y, w, h }, start, end } from the crop/trim window; without it, a file is picked here.
+async function addMedia(target = 'full', edit = null) {
   if (uploading) throw new Error('Something is already being added.');
   if (!bridge?.device) throw new Error('The cooler is not connected.');
   const side = target === 'left' || target === 'right';
-  const pick = await dialog.showOpenDialog(win, {
+  const pick = edit?.src ? { canceled: false, filePaths: [edit.src] } : await dialog.showOpenDialog(win, {
     title: side ? `Add an image, GIF or video for the ${target} side` : 'Add a video to your cooler',
     properties: ['openFile'],
     filters: side
@@ -1329,6 +1451,9 @@ async function addMedia(target = 'full') {
       src: pick.filePaths[0],
       size: side ? 'half' : 'full',
       outDir: mediaDir(),
+      crop: edit?.crop,
+      start: edit?.start,
+      end: edit?.end,
       onProgress: (pct) => sendUpload({ stage: 'convert', pct, target })
     });
     h264Path = out.h264Path;
@@ -1447,7 +1572,17 @@ function createTray() {
 
 const autostartOpts = () => ({ execPath: process.execPath, appPath: app.getAppPath(), isPackaged: app.isPackaged });
 
-ipcMain.handle('media:add', (_e, target) => addMedia(target));
+ipcMain.handle('media:pick', (_e, target) => pickMedia(target));
+ipcMain.handle('media:add', (_e, target, edit) => addMedia(target, edit));
+ipcMain.handle('games:list', () => readGames());
+// "Show a sample": the last session's card (or a made-up one) on the pump screen.
+ipcMain.handle('games:sample', () => {
+  const last = readGames(1)[0];
+  showSummary(last
+    ? { id: Date.now(), app: last.game, seconds: (last.minutes || 0) * 60, avgFps: last.avgFps ?? NaN, lowFps: last.lowFps ?? NaN, cpuMax: last.cpuMax ?? NaN, gpuMax: last.gpuMax ?? NaN }
+    : { id: Date.now(), app: 'Sample game', seconds: 5025, avgFps: 144, lowFps: 101, cpuMax: 78, gpuMax: 69 });
+  return true;
+});
 
 // Permanently removes a file from the cooler, after the renderer has confirmed with the user.
 ipcMain.handle('media:delete', (_e, fileName) => {

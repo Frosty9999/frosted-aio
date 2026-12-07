@@ -27,6 +27,7 @@ class FpsMeter {
     this.frames = new Map(); // pid -> { app, n, ms }
     this.timer = null;
     this.retry = null;
+    this.onFrames = null; // (app, frameTimesMs[], fps) once a second for the program measured
   }
 
   get available() {
@@ -74,9 +75,10 @@ class FpsMeter {
         const ms = Number(f[cols.ms]);
         if (!pid || !(ms > 0)) continue;
         let e = this.frames.get(pid);
-        if (!e) this.frames.set(pid, (e = { app: f[cols.app], n: 0, ms: 0 }));
+        if (!e) this.frames.set(pid, (e = { app: f[cols.app], n: 0, ms: 0, list: [] }));
         e.n++;
         e.ms += ms;
+        if (e.list.length < 2000) e.list.push(ms);
       }
     });
     let err = '';
@@ -138,6 +140,12 @@ class FpsMeter {
     this.lastPid = pid;
     const fps = e.n / secs;
     const frameTime = e.ms / e.n;
+    // The game summary (main.js) collects every second's frame times.
+    try {
+      this.onFrames?.(String(e.app).replace(/\.exe$/i, ''), e.list, fps);
+    } catch {
+      /* never let a listener stop the meter */
+    }
     // Light smoothing so the number doesn't jump every second.
     const prev = this.current && this.current.pid === pid ? this.current : null;
     this.current = {

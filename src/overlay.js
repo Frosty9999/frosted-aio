@@ -59,8 +59,11 @@
     columns: { name: 'Two columns', max: 8, slotted: true },
     left: { name: 'Left column', max: 4, slotted: true },
     right: { name: 'Right column', max: 4, slotted: true },
-    row: { name: 'Bottom row', max: 4 }
+    row: { name: 'Bottom row', max: 4 },
+    // Free: 8 slots, each drawn wherever it was dragged to (overlayStyle.positions), else where Two columns puts it.
+    free: { name: 'Free', max: 8, slotted: true }
   };
+  const EFFECTS = ['none', 'shadow', 'box'];
 
   const fmtRate = (bytesPerSec) => {
     const b = Math.max(0, Number(bytesPerSec) || 0);
@@ -203,8 +206,16 @@
     font: FONTS[st.font] ? st.font : 'roboto-regular',
     size: Math.max(60, Math.min(140, Number(st.size) || 100)),
     preset: PRESETS[st.preset] ? st.preset : 'columns',
-    titles: st.titles !== false
+    titles: st.titles !== false,
+    // Text effect for readability over bright videos: a dark drop shadow, or a dark box behind the text.
+    effect: EFFECTS.includes(st.effect) ? st.effect : 'none',
+    // Free layout: per slot { x, y, align } (x is the left edge, centre or right edge, by align), or null.
+    positions: Array.from({ length: 8 }, (_, i) => cleanPos((st.positions || [])[i]))
   });
+  function cleanPos(p) {
+    if (!p || typeof p !== 'object' || !Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) return null;
+    return { x: Math.max(0, Math.min(W, Math.round(Number(p.x)))), y: Math.max(0, Math.min(H - 40, Math.round(Number(p.y)))), align: ['Left', 'Center', 'Right'].includes(p.align) ? p.align : 'Left' };
+  }
 
   // ---------- temperature colours ----------
   // CPU/GPU temperature values fade cool -> warm -> hot between two limits (°C), in STEPS steps so the
@@ -403,9 +414,31 @@
         const cell = (W - MARGIN_X * 2) / Math.max(1, n);
         return { x: Math.round(MARGIN_X + cell * i), y: H - 70 - sz.value - sz.title, width: Math.round(cell - 20), align: 'Left' };
       }
+      case 'free': {
+        const p = st.positions?.[i];
+        return p ? boxAt(p) : slot(i, n, { ...st, preset: 'columns' });
+      }
       default:
         return i < 4 ? { x: MARGIN_X, y: ys[i], width: 1000, align: 'Left' } : { x: W / 2 + MARGIN_X, y: ys[i - 4], width: 1000, align: 'Right' };
     }
+  }
+
+  // A free position (anchor + alignment) as a group box that stays on the screen.
+  function boxAt({ x, y, align }) {
+    if (align === 'Right') {
+      const gx = Math.max(0, x - 1000);
+      return { x: gx, y, width: Math.max(40, x - gx), align };
+    }
+    if (align === 'Center') {
+      const half = Math.max(20, Math.min(500, x, W - x));
+      return { x: Math.max(0, x - half), y, width: half * 2, align };
+    }
+    return { x: Math.min(x, W - 40), y, width: Math.max(40, Math.min(1000, W - x)), align: 'Left' };
+  }
+  /** Slot i's current anchor in the Free layout: { x, y, align }. */
+  function anchorOf(i, st) {
+    const b = slot(i, 8, { ...st, preset: 'free' });
+    return { x: b.align === 'Right' ? b.x + b.width : b.align === 'Center' ? b.x + b.width / 2 : b.x, y: b.y, align: b.align };
   }
 
   // Group/label IDs per slot: same numbering as before (100-103 left, 200-203 right).
@@ -448,6 +481,7 @@
     const st = style(settings.overlayStyle);
     const sz = sizes(st);
     const color = parseInt(String(settings.textColor || '#dcdcdc').replace('#', ''), 16) || 0xdcdcdc;
+    if (ctx.summary) return [...summaryGroups(ctx.summary, ctx, st, color), ...bannerGroups(ctx, st.font)];
     const list = placed(settings.overlay, st);
     const heat = tempColors(settings, stats, ctx);
     const statGroups = list.map(({ name, i }) => {
@@ -455,14 +489,67 @@
       const pos = slot(i, list.length, st);
       const v = read(name, stats, ctx);
       const valueColor = heat && TEMP_ITEMS[name] ? heat[TEMP_ITEMS[name]] : color;
-      const label = (labelId, text, textSize, line, textColor = color) => ({ labelId, gapLeft: 0, line, textColor, text, textSize, textFont: st.font });
+      const box = st.effect === 'box' ? { background: 'BackGround_Color', backgroundColor: BOX_COLOR, gradientColor: 0 } : {};
+      const label = (labelId, text, textSize, line, textColor = color) => ({ labelId, gapLeft: 0, line, textColor, text, textSize, textFont: st.font, ...box });
+      const t = padded(v, st);
       const labels = [];
-      if (st.titles && v.title) labels.push(label(id.title, v.title, sz.title, 1));
-      labels.push(label(id.value, v.value, sz.value, 0, valueColor));
-      labels.push(label(id.unit, v.unit || ' ', sz.unit, 0, valueColor)); // always present so units can change live (KB/s -> MB/s)
+      if (st.titles && v.title) labels.push(label(id.title, t.title, sz.title, 1));
+      labels.push(label(id.value, t.value, sz.value, 0, valueColor));
+      labels.push(label(id.unit, t.unit, sz.unit, 0, valueColor)); // always present so units can change live (KB/s -> MB/s)
       return { groupId: id.groupId, groupX: pos.x, groupY: pos.y, groupWidth: pos.width, groupHeight: sz.value, textAlign: pos.align, lineGap: -10, labels };
     });
-    return [...statGroups, ...npGroups(settings, ctx, color, st.font), ...bannerGroups(ctx, st.font)];
+    // Shadow: a black copy of each stat, a few pixels down and right, sent first so it's drawn underneath.
+    const shadows = st.effect === 'shadow' ? statGroups.map((g) => shadowOf(g, sz)) : [];
+    return [...shadows, ...statGroups, ...npGroups(settings, ctx, color, st.font), ...bannerGroups(ctx, st.font)];
+  }
+
+  // ---------- text effects ----------
+  const BOX_COLOR = 0x0b0c0f;
+  const SHADOW = 1000; // shadow group = stat group + 1000 (1100-1103, 1200-1203); labels follow (id * 10 + n)
+  const shadowOffset = (sz) => Math.max(2, Math.round(sz.value / 34));
+  function shadowOf(g, sz) {
+    const d = shadowOffset(sz);
+    return {
+      ...g, groupId: g.groupId + SHADOW, groupX: Math.min(W - 40, g.groupX + d), groupY: Math.min(H - 40, g.groupY + d),
+      labels: g.labels.map((l) => ({ ...l, labelId: l.labelId + SHADOW * 10, textColor: 0x000000 }))
+    };
+  }
+  // In a box the text gets a space either side so the box doesn't hug it.
+  function padded(v, st) {
+    const unit = v.unit || ' ';
+    if (st.effect !== 'box') return { title: v.title, value: v.value, unit };
+    return { title: ` ${v.title} `, value: ` ${v.value}`, unit: `${unit} ` };
+  }
+
+  // ---------- game summary card ----------
+  // Shown for a while after a game closes (main.js): the game and time played, then up to 4 big numbers.
+  // Groups 800-804.
+  function summaryGroups(sum, ctx, st, color) {
+    const font = st.font;
+    const lab = (labelId, text, textSize, line, textColor = color) => ({ labelId, gapLeft: 0, line, textColor, text, textSize, textFont: font });
+    const h = Math.floor(sum.seconds / 3600);
+    const m = Math.round((sum.seconds % 3600) / 60);
+    const played = h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m} min`;
+    const out = [{
+      groupId: 800, groupX: 120, groupY: 200, groupWidth: W - 240, groupHeight: 90, textAlign: 'Center', lineGap: 4,
+      labels: [lab(8001, 'SESSION SUMMARY', 34, 1, 0x9aa0aa), lab(8002, `${String(sum.app || 'Game').slice(0, 28)}  ·  ${played}`, 80, 0)]
+    }];
+    const fps = (n) => (Number.isFinite(n) && n > 0 ? String(Math.round(n)) : '--');
+    const cells = [
+      ['AVERAGE FPS', fps(sum.avgFps), 'FPS', Number.isFinite(sum.avgFps)],
+      ['1% LOW FPS', fps(sum.lowFps), 'FPS', Number.isFinite(sum.lowFps)],
+      ['CPU PEAK', Number.isFinite(sum.cpuMax) ? String(temp(sum.cpuMax, ctx)) : '--', tempUnit(ctx), true],
+      ['GPU PEAK', Number.isFinite(sum.gpuMax) ? String(temp(sum.gpuMax, ctx)) : '--', tempUnit(ctx), true]
+    ].filter((c) => c[3]);
+    const cw = Math.floor((W - 240) / cells.length);
+    cells.forEach(([title, value, unit], k) => {
+      const id = 801 + k;
+      out.push({
+        groupId: id, groupX: 120 + cw * k, groupY: 560, groupWidth: cw, groupHeight: 160, textAlign: 'Center', lineGap: -6,
+        labels: [lab(id * 10 + 1, title, 30, 1, 0x9aa0aa), lab(id * 10 + 2, value, 150, 0), lab(id * 10 + 3, unit, 44, 0)]
+      });
+    });
+    return out;
   }
 
   /** Changes when the overlay's layout (not just its text) must be re-sent to the cooler. */
@@ -473,28 +560,33 @@
     const st = style(settings.overlayStyle);
     const items = placed(settings.overlay, st).map((p) => `${p.i}:${p.name}`);
     const heat = items.some((n) => TEMP_ITEMS[n.split(':')[1]]) ? tempColors(settings, stats, ctx) : null;
-    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, (ctx.banners || []).map((b) => b.text + b.placement)]);
+    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, (ctx.banners || []).map((b) => b.text + b.placement), ctx.summary ? ctx.summary.id : 0]);
   }
 
   /** Per-second text updates for CMD_Update_UIItemText. */
   function updates(settings, stats, ctx) {
+    if (ctx.summary) return []; // the summary card doesn't change while it shows
     const st = style(settings.overlayStyle);
-    return placed(settings.overlay, st).map(({ name, i }) => {
+    const stat = placed(settings.overlay, st).map(({ name, i }) => {
       const id = ids(i);
-      const v = read(name, stats, ctx);
+      const t = padded(read(name, stats, ctx), st);
       const labelTexts = [
-        { labelId: id.value, text: v.value },
-        { labelId: id.unit, text: v.unit || ' ' }
+        { labelId: id.value, text: t.value },
+        { labelId: id.unit, text: t.unit }
       ];
-      if (st.titles && LIVE_TITLES.includes(name)) labelTexts.push({ labelId: id.title, text: v.title });
+      if (st.titles && LIVE_TITLES.includes(name)) labelTexts.push({ labelId: id.title, text: t.title });
       return { groupId: id.groupId, labelTexts };
-    }).concat(npUpdates(settings, ctx));
+    });
+    const shadows = st.effect === 'shadow'
+      ? stat.map((u) => ({ groupId: u.groupId + SHADOW, labelTexts: u.labelTexts.map((l) => ({ ...l, labelId: l.labelId + SHADOW * 10 })) }))
+      : [];
+    return [...shadows, ...stat].concat(npUpdates(settings, ctx));
   }
 
   const api = {
     ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
-    bannerGroups, placed, slots, trimSlots, compact, SENSOR_COUNT, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, placed, slots, trimSlots, compact, SENSOR_COUNT, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;

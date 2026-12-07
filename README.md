@@ -14,15 +14,20 @@ software is needed or included.
 - **Pump screen:**
   - On/off, brightness and the standby animation.
   - Full-screen video, or split screen with a separate image, GIF or video on each side. Click a video's name to give it your own name.
-  - Uploading converts your files to the cooler's format. Delete files stored on the cooler.
+  - Uploading converts your files to the cooler's format, after you choose the part of the picture to use
+    (drag and zoom a frame the shape of the screen) and, for videos, where it starts and ends. Delete files
+    stored on the cooler.
   - Your own boot and standby videos, an idle video while you're away, and turning the video upside down.
 - **Stats overlay:** up to 8 items, including temperatures, usage, clocks, power, RAM, network speed, disk,
   fan %, clock, date, custom text, the game's FPS and frame time, the battery of a Bluetooth controller or
   headset, uptime, game time, microphone state, Twitch viewers and followers (or YouTube subscribers), and up
   to 8 of any sensor LibreHardwareMonitor can read (SSD, motherboard, RAM, case fans...). Stats are picked
-  per slot from a grouped dropdown, and any slot can be left empty (L1, L2 and L4, say). Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
+  per slot from a grouped dropdown, and any slot can be left empty (L1, L2 and L4, say). Choose a layout preset
+  (or **Free**, where you drag each stat anywhere on the preview), a text shadow or dark box for busy videos, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
   plus CPU/GPU brand badges. Temperatures can fade from cool to hot colours, and up to 5 stat pages can take
   turns on the screen.
+- **Game summary:** when a game closes, the pump screen shows time played, average and 1% low FPS and the
+  hottest CPU and GPU for 30 seconds. Every session is listed in the History tab and saved to games.csv.
 - **Now Playing:** the song Windows' media controls report (Spotify, browsers and more), as a centred line at
   the top or bottom, with play/pause and skip buttons.
 - **Fan curve:** drag the points, or set a fixed speed. **Automatic tuning** loads the CPU, steps the fans down

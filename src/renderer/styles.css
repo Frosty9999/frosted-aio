@@ -623,3 +623,34 @@ button.ghost.danger:hover { color: #f5a3a3; border-color: rgba(240, 107, 107, 0.
 .media .tile .name .rename:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
 .media .tile .name.editing { padding-top: 10px; background: rgba(0, 0, 0, 0.8); }
 .rename-in { width: 100%; font: inherit; font-size: 12px; color: var(--text); background: var(--bg); border: 1px solid var(--accent); border-radius: 6px; padding: 3px 6px; outline: none; }
+
+/* Free layout: drag stats on the preview */
+.overlay-preview.free .ov-drag { cursor: grab; outline: 1px dashed transparent; outline-offset: 4px; border-radius: 4px; touch-action: none; }
+.overlay-preview.free .ov-drag:hover { outline-color: rgba(125, 211, 192, 0.55); }
+.overlay-preview.free .ov-drag.dragging { cursor: grabbing; outline-color: var(--accent); z-index: 5; }
+.overlay-preview .ov-title span { padding: 0; }
+
+/* Game sessions */
+.row-gap { display: flex; align-items: center; gap: 10px; flex: none; }
+.games-card { padding: 6px 10px; overflow-x: auto; }
+table.games { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+table.games th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.games td { padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.games tr:last-child td { border-bottom: 0; }
+#gamesEmpty { margin: 8px 4px; }
+
+/* Crop and trim window */
+.crop-back { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.66); display: flex; align-items: center; justify-content: center; }
+.crop-back[hidden] { display: none; }
+.crop-box { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; max-width: calc(100vw - 60px); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+.crop-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.crop-stage { position: relative; overflow: hidden; border-radius: 8px; background: #000; align-self: center; user-select: none; }
+.crop-media, .crop-media > * { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: fill; pointer-events: none; }
+.crop-frame { position: absolute; border: 2px solid var(--accent); border-radius: 4px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.62); cursor: move; touch-action: none; display: flex; align-items: flex-end; justify-content: center; }
+.crop-hint { font-size: 11px; color: #fff; background: rgba(0, 0, 0, 0.55); padding: 2px 8px; border-radius: 6px; margin-bottom: 6px; pointer-events: none; }
+.crop-row { display: grid; grid-template-columns: 90px 1fr auto; align-items: center; gap: 10px; }
+.crop-row output { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--muted); min-width: 52px; text-align: right; }
+.crop-trim .hint { margin: 2px 0 0; }
+.crop-actions { display: flex; justify-content: flex-end; gap: 10px; }
+button.primary { background: var(--accent); color: var(--bg); border: 0; border-radius: 9px; padding: 7px 16px; font-weight: 600; }
+button.primary:hover { filter: brightness(1.08); }

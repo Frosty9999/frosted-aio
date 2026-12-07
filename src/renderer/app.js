@@ -292,8 +292,44 @@ async function loadHistory(day) {
   sel.value = list.includes(pick) ? pick : list[0];
   histData = await api.historyRead(sel.value);
   drawHistory();
+  loadGames();
 }
 $('histDay').onchange = (e) => loadHistory(e.target.value);
+
+// ---------- game sessions ----------
+let games = [];
+async function loadGames() {
+  games = (await api.gamesList?.()) || [];
+  renderGames();
+}
+api.onGames?.((g) => {
+  games = g || [];
+  renderGames();
+});
+function renderGames() {
+  const gs = s.gameSummary || {};
+  $('gsEnabled').checked = !!gs.enabled;
+  $('gsSeconds').value = String(gs.seconds || 30);
+  $('gsSeconds').disabled = !gs.enabled;
+  const deg = s.unit === 'Fahrenheit' ? (c) => Math.floor(c * 1.8 + 32) + '°F' : (c) => Math.round(c) + '°C';
+  const played = (m) => (m >= 60 ? `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)} min`);
+  const cell = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  const head = document.createElement('tr');
+  head.append(...['When', 'Game', 'Played', 'Avg FPS', '1% low', 'CPU peak', 'GPU peak'].map((t) => cell('th', t)));
+  const rows = games.slice(0, 50).map((g) => {
+    const tr = document.createElement('tr');
+    tr.append(cell('td', g.ended), cell('td', g.game), cell('td', played(g.minutes || 0)),
+      cell('td', g.avgFps != null ? Math.round(g.avgFps) : '--'), cell('td', g.lowFps != null ? Math.round(g.lowFps) : '--'),
+      cell('td', g.cpuMax != null ? deg(g.cpuMax) : '--'), cell('td', g.gpuMax != null ? deg(g.gpuMax) : '--'));
+    return tr;
+  });
+  $('gamesTable').replaceChildren(...(rows.length ? [head, ...rows] : []));
+  $('gamesEmpty').hidden = rows.length > 0;
+}
+const saveGs = (patch) => save('gameSummary', { gameSummary: { ...s.gameSummary, ...patch } });
+$('gsEnabled').onchange = (e) => saveGs({ enabled: e.target.checked });
+$('gsSeconds').onchange = (e) => saveGs({ seconds: Number(e.target.value) });
+$('gsSample').onclick = () => api.gamesSample?.();
 $('histOpen').onclick = () => api.historyOpen();
 
 function renderHistoryControls() {
@@ -312,6 +348,7 @@ function renderHistoryControls() {
       return b;
     })
   );
+  renderGames();
   $('histEnabled').checked = s.history.enabled;
   $('histInterval').value = String(s.history.interval);
   $('histKeep').value = String(s.history.keepDays);
@@ -703,13 +740,15 @@ function slotTag(i, preset) {
   if (preset === 'columns') return i < 4 ? `L${i + 1}` : `R${i - 3}`;
   if (preset === 'left') return `L${i + 1}`;
   if (preset === 'right') return `R${i + 1}`;
+  if (preset === 'free') return `${i + 1}`;
   return `${i + 1}`;
 }
 const PRESET_HINTS = {
   columns: 'Fill any slot you like; empty ones stay blank on the screen. Click a stat’s L/R tag to swap it to the other column, and the arrows move it up or down a slot.',
   left: 'Up to 4 stats in the left column. Fill any slot you like; empty ones stay blank.',
   right: 'Up to 4 stats in the right column. Fill any slot you like; empty ones stay blank.',
-  row: 'Up to 4 stats across the bottom, left to right.'
+  row: 'Up to 4 stats across the bottom, left to right.',
+  free: 'Drag the stats on the preview to put them anywhere. They snap to a small grid and line up left, centre or right depending on where you drop them.'
 };
 
 // Stat pages: page 0 is s.overlay, the rest are s.overlayPages.pages. editPage is the one being edited.
@@ -1081,7 +1120,20 @@ function renderOverlay() {
   };
   const box = $('overlay');
   box.classList.toggle('one', st.preset !== 'columns');
-  if (slotted(st)) {
+  if (st.preset === 'free') {
+    // Free: order doesn't matter (each stat sits where it was dragged), so just the stats and one dropdown.
+    const list = editSlots(st);
+    const col = column('');
+    list.forEach((name, k) => {
+      if (!name) return;
+      const c = chip(name, k, true, true);
+      c.querySelectorAll('button.arrow').forEach((b) => b.remove());
+      col.append(c);
+    });
+    const free = list.indexOf('');
+    if (free >= 0) col.append(addSelect(shown, (name) => addStat(name, st, free)));
+    box.replaceChildren(col);
+  } else if (slotted(st)) {
     const list = editSlots(st);
     if (st.preset === 'columns') box.replaceChildren(slotColumn('Left', list.slice(0, 4), 0), slotColumn('Right', list.slice(4, 8), 4));
     else box.replaceChildren(slotColumn('', list, 0));
@@ -1115,13 +1167,16 @@ function renderOverlayStyle(st) {
     const max = Overlay.PRESETS[v].max;
     const p = pagesOpt();
     // Changing layout drops the empty slots; the stats keep their order (left column first).
-    const fit = (list) => (v === st.preset ? list : Overlay.compact(list).slice(0, max));
+    const sameSlots = v === st.preset || (['columns', 'free'].includes(v) && ['columns', 'free', 'left'].includes(st.preset));
+    const fit = (list) => (sameSlots ? list : Overlay.compact(list).slice(0, max));
     save('overlay', { overlayStyle: { ...st, preset: v }, overlay: fit(s.overlay), overlayPages: { ...p, pages: p.pages.map(fit) } });
   });
   renderFontPicker(st);
   $('ovSize').value = st.size;
   $('ovSizeVal').textContent = `${st.size}%`;
   $('ovTitles').checked = st.titles;
+  seg($('ovEffect'), st.effect, (v) => save('overlay', { overlayStyle: { ...Overlay.style(s.overlayStyle), effect: v } }));
+  $('ovResetPos').hidden = st.preset !== 'free' || !st.positions.some(Boolean);
   if (document.activeElement !== $('customText')) $('customText').value = s.customText || '';
 }
 
@@ -1171,6 +1226,7 @@ $('ovSize').oninput = (e) => {
   clearTimeout(sizeTimer);
   sizeTimer = setTimeout(() => save('overlay', { overlayStyle: s.overlayStyle }), 250);
 };
+$('ovResetPos').onclick = () => save('overlay', { overlayStyle: { ...Overlay.style(s.overlayStyle), positions: [] } });
 $('ovTitles').onchange = (e) => save('overlay', { overlayStyle: { ...Overlay.style(s.overlayStyle), titles: e.target.checked } });
 let textTimer;
 $('customText').oninput = (e) => {
@@ -1290,7 +1346,9 @@ $('npScroll').onchange = (e) => saveNp({ scroll: e.target.checked });
 document.querySelectorAll('[data-media]').forEach((b) => (b.onclick = () => api.mediaControl?.(b.dataset.media)));
 
 // Draws exactly the label groups the cooler gets (Overlay.groups), scaled from 2240x1080 to the preview.
+let previewDrag = null; // a stat being dragged on the preview (Free layout)
 function renderOverlayPreview(color = s.textColor) {
+  if (previewDrag) return; // don't redraw under the pointer
   const box = $('overlayPreview');
   const st = Overlay.style(s.overlayStyle);
   box.className = 'overlay-preview';
@@ -1300,7 +1358,9 @@ function renderOverlayPreview(color = s.textColor) {
   const shownSettings = { ...Overlay.withPage({ ...s, overlayPages: { ...pagesOpt(), enabled: true } }, editPage), textColor: color };
   if (lastStats?.alerts?.length && s.alerts?.redText) shownSettings.tempColors = { enabled: false };
   const battery = lastStats ? lastStats.battery : { name: 'Xbox Wireless Controller', level: 64 };
-  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [] });
+  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [], summary: lastStats?.summary || null });
+  const free = st.preset === 'free' && !lastStats?.summary;
+  box.classList.toggle('free', free);
   const pct = (px, total) => `${(px / total) * 100}%`;
   const cq = (px) => `${(px / Overlay.W) * 100}cqw`;
   box.replaceChildren(
@@ -1312,13 +1372,25 @@ function renderOverlayPreview(color = s.textColor) {
       d.style.top = pct(g.groupY, Overlay.H);
       d.style.width = pct(g.groupWidth, Overlay.W);
       d.style.textAlign = g.textAlign.toLowerCase();
+      // Stat slots (groups 100-103 / 200-203, shadows +1000) can be dragged in the Free layout.
+      const base = g.groupId >= 1000 ? g.groupId - 1000 : g.groupId;
+      if (free && ((base >= 100 && base <= 103) || (base >= 200 && base <= 203))) {
+        d.dataset.slot = base < 200 ? base - 100 : base - 200 + 4;
+        if (g.groupId < 1000) d.classList.add('ov-drag');
+      }
       const byLine = (line) => g.labels.filter((l) => (l.line ?? 0) === line);
       for (const l of byLine(1)) {
-        const t = document.createElement('span');
+        const t = document.createElement('div');
         t.className = 'ov-title';
         t.style.fontSize = cq(l.textSize);
-        t.textContent = l.text;
-        t.style.color = hexOf(l.textColor);
+        const inner = document.createElement('span');
+        inner.textContent = l.text;
+        inner.style.color = hexOf(l.textColor);
+        if (l.background === 'BackGround_Color') {
+          inner.style.background = hexOf(l.backgroundColor);
+          inner.style.borderRadius = '0.3em';
+        }
+        t.append(inner);
         d.append(t);
       }
       byLine(0).forEach((l, k) => {
@@ -1339,6 +1411,62 @@ function renderOverlayPreview(color = s.textColor) {
 }
 
 const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice(-6);
+
+// Free layout: drag a stat on the preview. On release its new spot is saved as an anchor: the left edge,
+// centre or right edge of its text (by which third of the screen its middle is in), snapped to 10 px.
+(() => {
+  const box = $('overlayPreview');
+  const GRID = 10;
+  box.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('.ov-drag');
+    if (!el || e.button !== 0) return;
+    e.preventDefault();
+    const slotIdx = Number(el.dataset.slot);
+    const moving = [...box.querySelectorAll(`[data-slot="${slotIdx}"]`)];
+    previewDrag = { el, slotIdx, moving, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 };
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('dragging');
+  });
+  box.addEventListener('pointermove', (e) => {
+    const d = previewDrag;
+    if (!d) return;
+    d.dx = e.clientX - d.x0;
+    d.dy = e.clientY - d.y0;
+    for (const m of d.moving) m.style.transform = `translate(${d.dx}px, ${d.dy}px)`;
+  });
+  const drop = () => {
+    const d = previewDrag;
+    if (!d) return;
+    d.el.classList.remove('dragging');
+    const r = box.getBoundingClientRect();
+    const sx = Overlay.W / r.width;
+    const sy = Overlay.H / r.height;
+    // Where the text itself is now, in cooler pixels.
+    let left = Infinity, right = -Infinity, top = Infinity;
+    for (const t of d.el.querySelectorAll('span')) {
+      const b = t.getBoundingClientRect();
+      if (!b.width) continue;
+      left = Math.min(left, b.left);
+      right = Math.max(right, b.right);
+      top = Math.min(top, b.top);
+    }
+    previewDrag = null;
+    if (!Number.isFinite(left) || (Math.abs(d.dx) < 2 && Math.abs(d.dy) < 2)) return renderOverlayPreview();
+    const L = (left - r.left) * sx;
+    const R = (right - r.left) * sx;
+    const mid = (L + R) / 2;
+    const align = mid < Overlay.W / 3 ? 'Left' : mid > (Overlay.W * 2) / 3 ? 'Right' : 'Center';
+    const snap = (v) => Math.round(v / GRID) * GRID;
+    const x = snap(align === 'Left' ? L : align === 'Right' ? R : mid);
+    const st = Overlay.style(s.overlayStyle);
+    const y = snap(Overlay.anchorOf(d.slotIdx, st).y + d.dy * sy);
+    const positions = st.positions.map((p, i) => p || Overlay.anchorOf(i, st));
+    positions[d.slotIdx] = { x: Math.max(0, Math.min(Overlay.W, x)), y: Math.max(0, Math.min(Overlay.H - 60, y)), align };
+    save('overlay', { overlayStyle: { ...st, positions } });
+  };
+  box.addEventListener('pointerup', drop);
+  box.addEventListener('pointercancel', drop);
+})();
 
 // '#abc' or 'abc' or '#aabbcc' -> '#aabbcc'; anything else -> null
 function normalizeHex(v) {
@@ -1496,7 +1624,11 @@ api.onUpload?.(showUpload);
 
 async function upload(target) {
   try {
-    const next = await api.addMedia(target);
+    const info = await api.pickMedia(target);
+    if (!info) return;
+    const edit = await cropAndTrim(info, target);
+    if (!edit) return;
+    const next = await api.addMedia(target, edit);
     if (next) {
       s = next;
       render();
@@ -1506,6 +1638,143 @@ async function upload(target) {
   }
 }
 $('addVideo').onclick = () => upload('full');
+
+// ---------- crop and trim (before adding) ----------
+// Shows the file with a frame the shape of the screen (or half of it). Drag the frame, zoom it, and for
+// videos pick where it starts and ends. Resolves { src, crop, start, end } in source pixels/seconds, or null.
+function cropAndTrim(info, target) {
+  return new Promise((resolve) => {
+    const [TW, TH] = target === 'left' || target === 'right' ? [1120, 1080] : [2240, 1080];
+    const aspect = TW / TH;
+    const sw = info.width || 1920;
+    const sh = info.height || 1080;
+    // The largest frame of the right shape inside the source; zoom makes it smaller.
+    const fw0 = sw / sh > aspect ? sh * aspect : sw;
+    const fh0 = fw0 / aspect;
+    let zoom = 1;
+    let cx = sw / 2;
+    let cy = sh / 2;
+    const trimmable = info.kind === 'video' && info.duration > 0.5;
+    let start = 0;
+    let end = info.duration || 0;
+
+    const stage = $('cropStage');
+    const holder = $('cropMedia');
+    const frame = $('cropFrame');
+    let el;
+    if (info.kind === 'video') {
+      el = Object.assign(document.createElement('video'), { src: fileUrl(info.path), muted: true, loop: false, autoplay: true, playsInline: true });
+      el.ontimeupdate = () => {
+        if (trimmable && (el.currentTime >= end - 0.05 || el.currentTime < start - 0.3)) el.currentTime = start;
+      };
+      el.onended = () => {
+        el.currentTime = start;
+        el.play().catch(() => {});
+      };
+    } else {
+      el = Object.assign(document.createElement('img'), { src: fileUrl(info.path), alt: '' });
+    }
+    holder.replaceChildren(el);
+    // Fit the source into the stage.
+    const maxW = Math.min(820, window.innerWidth - 120);
+    const maxH = Math.min(440, window.innerHeight - 330);
+    const k = Math.min(maxW / sw, maxH / sh);
+    stage.style.width = `${Math.round(sw * k)}px`;
+    stage.style.height = `${Math.round(sh * k)}px`;
+
+    const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+    const clamp = () => {
+      const fw = fw0 / zoom;
+      const fh = fh0 / zoom;
+      cx = Math.max(fw / 2, Math.min(sw - fw / 2, cx));
+      cy = Math.max(fh / 2, Math.min(sh - fh / 2, cy));
+    };
+    const draw = () => {
+      clamp();
+      const fw = fw0 / zoom;
+      const fh = fh0 / zoom;
+      Object.assign(frame.style, { left: `${(cx - fw / 2) * k}px`, top: `${(cy - fh / 2) * k}px`, width: `${fw * k}px`, height: `${fh * k}px` });
+      $('cropZoom').value = String(Math.round(zoom * 100));
+      $('cropZoomVal').textContent = `${Math.round(zoom * 100)}%`;
+      $('trimStartVal').textContent = fmt(start);
+      $('trimEndVal').textContent = fmt(end);
+      $('trimLen').textContent = trimmable ? `Uses ${(end - start).toFixed(1)} s of ${info.duration.toFixed(1)} s. It loops on the cooler.` : '';
+    };
+    $('cropInfo').textContent = `${sw}×${sh} → ${TW}×${TH}${target === 'full' ? '' : ` (${target} side)`}`;
+    $('cropTrim').hidden = !trimmable;
+    if (trimmable) {
+      for (const id of ['trimStart', 'trimEnd']) $(id).max = String(info.duration);
+      $('trimStart').value = '0';
+      $('trimEnd').value = String(info.duration);
+    }
+
+    // Drag the frame; scroll (or the slider) to zoom.
+    let drag = null;
+    frame.onpointerdown = (e) => {
+      e.preventDefault();
+      drag = { x: e.clientX, y: e.clientY, cx, cy };
+      frame.setPointerCapture(e.pointerId);
+    };
+    frame.onpointermove = (e) => {
+      if (!drag) return;
+      cx = drag.cx + (e.clientX - drag.x) / k;
+      cy = drag.cy + (e.clientY - drag.y) / k;
+      draw();
+    };
+    frame.onpointerup = frame.onpointercancel = () => (drag = null);
+    stage.onwheel = (e) => {
+      e.preventDefault();
+      zoom = Math.max(1, Math.min(4, zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      draw();
+    };
+    $('cropZoom').oninput = (e) => {
+      zoom = Number(e.target.value) / 100;
+      draw();
+    };
+    $('cropReset').onclick = () => {
+      zoom = 1;
+      cx = sw / 2;
+      cy = sh / 2;
+      draw();
+    };
+    $('trimStart').oninput = (e) => {
+      start = Math.min(Number(e.target.value), end - 0.5);
+      e.target.value = String(start);
+      if (el.tagName === 'VIDEO') el.currentTime = start;
+      draw();
+    };
+    $('trimEnd').oninput = (e) => {
+      end = Math.max(Number(e.target.value), start + 0.5);
+      e.target.value = String(end);
+      if (el.tagName === 'VIDEO') el.currentTime = Math.max(start, end - 1.5);
+      draw();
+    };
+
+    const close = (result) => {
+      $('cropBack').hidden = true;
+      document.removeEventListener('keydown', onKey, true);
+      if (el.tagName === 'VIDEO') el.pause();
+      holder.replaceChildren();
+      resolve(result);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') close(null);
+    };
+    $('cropCancel').onclick = () => close(null);
+    $('cropOk').onclick = () => {
+      clamp();
+      const fw = fw0 / zoom;
+      const fh = fh0 / zoom;
+      const crop = { x: Math.round(cx - fw / 2), y: Math.round(cy - fh / 2), w: Math.round(fw), h: Math.round(fh) };
+      const whole = zoom === 1 && Math.abs(cx - sw / 2) < 1 && Math.abs(cy - sh / 2) < 1;
+      const trimmed = trimmable && (start > 0.05 || end < info.duration - 0.05);
+      close({ src: info.path, crop: whole ? null : crop, start: trimmed ? start : 0, end: trimmed ? end : 0 });
+    };
+    document.addEventListener('keydown', onKey, true);
+    $('cropBack').hidden = false;
+    draw();
+  });
+}
 document.querySelectorAll('[data-upload]').forEach((b) => {
   b.onclick = (e) => {
     e.stopPropagation();
