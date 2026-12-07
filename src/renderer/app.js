@@ -127,6 +127,7 @@ api.onStats((st) => {
   showNight(st.night);
   showAlerts(st);
   if (s) showMicState(st);
+  if (s && !$('streamCell').hidden) showStreamHint(st);
   if (s && (st.page ?? 0) !== livePage) {
     livePage = st.page ?? 0;
     renderPages();
@@ -446,7 +447,43 @@ $('brightness').oninput = (e) => {
 function setMedia(list) {
   media = list || [];
   renderMedia();
+  if (s) renderScreenOpts();
 }
+
+// ---------- pump screen options: orientation, boot / standby / idle videos ----------
+
+const DEFAULT_POWERON = 'default_poweron.mp4.h264_2240x1080';
+const DEFAULT_STANDBY = 'default_standby.mp4.h264_2240x1080';
+function mediaOptions(sel, current, first) {
+  const full = media.filter((m) => !m.half);
+  const opts = [first];
+  for (const m of full) opts.push(opt(m.fileName, m.readOnly ? `${prettyName(m.fileName)} (built in)` : prettyName(m.fileName)));
+  if (current && !opts.some((o) => o.value === current)) opts.push(opt(current, prettyName(current)));
+  sel.replaceChildren(...opts);
+  sel.value = current || first.value;
+}
+function renderScreenOpts() {
+  const d = s.display || {};
+  $('dispFlip').checked = !!d.flip;
+  mediaOptions($('bootMedia'), s.poweronMedia === DEFAULT_POWERON ? '' : s.poweronMedia, opt('', 'TRYX default'));
+  mediaOptions($('standbyMedia'), s.standbyMedia === DEFAULT_STANDBY ? '' : s.standbyMedia, opt('', 'TRYX default'));
+  const v = s.idleVideo || { enabled: false, minutes: 10, media: '' };
+  $('idleOn').checked = v.enabled;
+  $('idleMinutes').value = String(v.minutes);
+  mediaOptions($('idleMedia'), v.media, opt('', 'Choose a video…'));
+  $('idleOn').closest('.idle-row').classList.toggle('off', !v.enabled);
+}
+$('dispFlip').onchange = (e) => save('display', { display: { ...s.display, flip: e.target.checked } });
+$('bootMedia').onchange = (e) => save('screen', { poweronMedia: e.target.value || DEFAULT_POWERON });
+$('standbyMedia').onchange = (e) => save('screen', { standbyMedia: e.target.value || DEFAULT_STANDBY });
+const saveIdle = (patch) => save('idleVideo', { idleVideo: { ...s.idleVideo, ...patch } });
+$('idleOn').onchange = (e) => {
+  // Turning it on without a video picks the first one, so it does something.
+  const first = media.find((m) => !m.half && m.fileName !== s.media)?.fileName || '';
+  saveIdle({ enabled: e.target.checked, media: s.idleVideo?.media || first });
+};
+$('idleMinutes').onchange = (e) => saveIdle({ minutes: Number(e.target.value) });
+$('idleMedia').onchange = (e) => saveIdle({ media: e.target.value, enabled: !!e.target.value && s.idleVideo?.enabled });
 api.onMedia(setMedia);
 
 let activeSide = 'left';
@@ -618,7 +655,7 @@ function slotTag(i, preset) {
   return `${i + 1}`;
 }
 const PRESET_HINTS = {
-  columns: 'Pick the column above, then the stats. Click a stat’s L/R tag to move it to the other side.',
+  columns: 'Click a stat’s L/R tag to move it to the other column. The arrows change the order.',
   left: 'Up to 4 stats, top to bottom in the left column.',
   right: 'Up to 4 stats, top to bottom in the right column.',
   row: 'Up to 4 stats across the bottom, left to right.'
@@ -642,13 +679,13 @@ function renderPages() {
   $('pagesOn').checked = p.enabled;
   $('pagesEvery').hidden = !p.enabled;
   $('pagesSeconds').value = String(p.seconds);
-  if (!p.enabled) editPage = 0;
   const live = lastStats?.page ?? 0;
-  const tabs = !p.enabled ? [] : [...Array(1 + p.pages.length).keys()].map((i) => {
+  const showLive = p.enabled || lastStats?.peeking;
+  const tabs = !p.enabled && !p.pages.length && !s.hotkeys?.peek ? [] : [...Array(1 + p.pages.length).keys()].map((i) => {
     const b = document.createElement('button');
     b.className = 'page-tab' + (i === editPage ? ' on' : '');
     b.title = i === live ? 'On the pump screen now' : '';
-    if (i === live && p.pages.length) {
+    if (showLive && i === live && p.pages.length) {
       const dot = document.createElement('span');
       dot.className = 'live';
       b.append(dot);
@@ -672,7 +709,7 @@ function renderPages() {
     };
     return b;
   });
-  if (p.enabled && p.pages.length < 4) {
+  if ((p.enabled || p.pages.length || s.hotkeys?.peek) && p.pages.length < 4) {
     const add = document.createElement('button');
     add.className = 'page-tab';
     add.textContent = '+ Add page';
@@ -683,7 +720,7 @@ function renderPages() {
     tabs.push(add);
   }
   $('pageTabs').replaceChildren(...tabs);
-  $('pickerTitle').textContent = p.enabled ? `Stats on page ${editPage + 1}` : 'Stats to show';
+  $('pickerTitle').textContent = tabs.length ? `Stats on page ${editPage + 1}` : 'Stats to show';
 }
 $('pagesOn').onchange = (e) => {
   const p = pagesOpt();
@@ -811,6 +848,41 @@ function renderSensorCells() {
   $('sensorCells').replaceChildren(...rows);
 }
 
+// Streaming: platform, channel and (YouTube only) the user's own API key.
+function renderStream() {
+  const used = usedAnywhere('Viewers', 'Followers');
+  $('streamCell').hidden = !used;
+  if (!used) return;
+  const st = s.stream || { platform: 'twitch', channel: '', youtubeKey: '' };
+  $('streamPlatform').value = st.platform;
+  if (document.activeElement !== $('streamChannel')) $('streamChannel').value = st.channel || '';
+  $('streamChannel').placeholder = st.platform === 'youtube' ? '@handle or channel ID' : 'Twitch channel name';
+  $('streamKey').hidden = st.platform !== 'youtube';
+  if (document.activeElement !== $('streamKey')) $('streamKey').value = st.youtubeKey || '';
+  showStreamHint(lastStats);
+}
+function showStreamHint(st) {
+  const t = st?.stream;
+  const p = s?.stream?.platform;
+  const el = $('streamHint');
+  if (!s?.stream?.channel) el.textContent = p === 'youtube' ? 'Shows subscribers. Needs your own free API key from Google Cloud (YouTube Data API v3).' : 'Live viewers and followers, from decapi.me (it only gets the channel name).';
+  else if (!t) el.textContent = 'Checking…';
+  else if (t.error) el.textContent = t.error;
+  else if (t.platform === 'youtube') el.textContent = `${(t.followers ?? 0).toLocaleString()} subscribers. Live viewer counts aren't available with a free key.`;
+  else el.textContent = t.live ? `Live for ${t.uptime || 'a while'}: ${t.viewers.toLocaleString()} viewers` : `Offline · ${(t.followers ?? 0).toLocaleString()} followers`;
+}
+const saveStream = (patch) => save('stream', { stream: { ...s.stream, ...patch } });
+$('streamPlatform').onchange = (e) => saveStream({ platform: e.target.value });
+{
+  let t;
+  for (const [id, key] of [['streamChannel', 'channel'], ['streamKey', 'youtubeKey']]) {
+    $(id).oninput = (e) => {
+      clearTimeout(t);
+      t = setTimeout(() => saveStream({ [key]: e.target.value.trim() }), 700);
+    };
+  }
+}
+
 function renderMic() {
   const m = s.mic || { banner: false, placement: 'center' };
   $('micBanner').checked = m.banner;
@@ -826,28 +898,58 @@ function showMicState(st) {
 }
 $('micBanner').onchange = (e) => save('mic', { mic: { ...s.mic, banner: e.target.checked } });
 
-// "Two columns": which column a newly picked stat goes to (remembered on this PC).
-let addSide = localStorage.getItem('addSide') === 'right' ? 'right' : 'left';
-seg($('ovSide'), addSide, function pick(v) {
-  addSide = v;
-  localStorage.setItem('addSide', v);
-  seg($('ovSide'), v, pick);
-  renderOverlay();
-});
-
-// Adds or removes a stat on the page being edited. In "Two columns", stats keep their column.
-function toggleStat(name, st) {
+// Adds (to a column, in "Two columns") or removes a stat on the page being edited.
+function addStat(name, st, side) {
   const items = pageItems(editPage);
-  if (st.preset !== 'columns') {
-    const list = items.filter((n) => Overlay.ITEMS[n]).slice(0, Overlay.PRESETS[st.preset].max);
-    return savePage(editPage, list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
-  }
+  if (st.preset !== 'columns') return savePage(editPage, [...items.filter((n) => Overlay.ITEMS[n]).slice(0, Overlay.PRESETS[st.preset].max), name]);
   const { left, right } = Overlay.columns(items);
-  if (left.includes(name) || right.includes(name)) return savePage(editPage, Overlay.fromColumns(left.filter((x) => x !== name), right.filter((x) => x !== name)));
-  // The chosen column, or the other one when it's full.
-  if (addSide === 'right' ? right.length < 4 : left.length >= 4) right.push(name);
-  else left.push(name);
+  (side === 'right' ? right : left).push(name);
   return savePage(editPage, Overlay.fromColumns(left, right));
+}
+function removeStat(name, st) {
+  const items = pageItems(editPage);
+  if (st.preset !== 'columns') return savePage(editPage, items.filter((n) => Overlay.ITEMS[n] && n !== name));
+  const { left, right } = Overlay.columns(items);
+  return savePage(editPage, Overlay.fromColumns(left.filter((x) => x !== name), right.filter((x) => x !== name)));
+}
+// Moves a stat one place up or down within its column (or list).
+function nudgeStat(name, st, dir) {
+  const items = pageItems(editPage);
+  const swap = (list) => {
+    const i = list.indexOf(name);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= list.length) return list;
+    const out = [...list];
+    [out[i], out[j]] = [out[j], out[i]];
+    return out;
+  };
+  if (st.preset !== 'columns') return savePage(editPage, swap(items.filter((n) => Overlay.ITEMS[n])));
+  const { left, right } = Overlay.columns(items);
+  return savePage(editPage, Overlay.fromColumns(swap(left), swap(right)));
+}
+
+// The "+ Add stat" dropdown, grouped, without the stats already on this page.
+function addSelect(used, onPick) {
+  const sel = document.createElement('select');
+  sel.className = 'add-stat';
+  sel.setAttribute('aria-label', 'Add a stat');
+  sel.append(opt('', '+ Add stat'));
+  const listed = new Set();
+  for (const [group, names] of Overlay.ITEM_GROUPS) {
+    const g = document.createElement('optgroup');
+    g.label = group;
+    for (const n of names) {
+      if (!Overlay.ITEMS[n]) continue;
+      listed.add(n);
+      const o = opt(n, Overlay.ITEMS[n].short);
+      o.disabled = used.includes(n);
+      g.append(o);
+    }
+    sel.append(g);
+  }
+  for (const n of Overlay.ITEM_ORDER) if (!listed.has(n)) sel.append(Object.assign(opt(n, Overlay.ITEMS[n].short), { disabled: used.includes(n) }));
+  sel.onchange = () => sel.value && onPick(sel.value);
+  return sel;
 }
 function moveStat(name) {
   const { left, right } = Overlay.columns(pageItems(editPage));
@@ -862,36 +964,49 @@ function renderOverlay() {
   const placedNow = Overlay.placed(pageItems(editPage), st);
   const shown = placedNow.map((p) => p.name);
   const cols = Overlay.columns(pageItems(editPage));
-  $('sidePick').hidden = st.preset !== 'columns';
-  $('overlay').replaceChildren(
-    ...OVERLAY_ITEMS.map((name) => {
+  const chip = (name, idx, colLen, pos) => {
+    const d = document.createElement('div');
+    d.className = 'chip-stat';
+    d.dataset.stat = name;
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = slotTag(idx, st.preset);
+    if (st.preset === 'columns' && (idx < 4 ? cols.right.length < 4 : cols.left.length < 4)) {
+      n.classList.add('movable');
+      n.title = `Move to the ${idx < 4 ? 'right' : 'left'} column`;
+      n.onclick = () => moveStat(name);
+    }
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = Overlay.ITEMS[name].short;
+    label.title = name;
+    const btn = (text, title, fn, hide) => {
       const b = document.createElement('button');
-      const at = placedNow.find((p) => p.name === name);
-      const idx = at ? at.i : -1;
-      const on = idx >= 0;
-      const n = document.createElement('span');
-      n.className = 'n';
-      n.textContent = on ? slotTag(idx, st.preset) : '+';
-      const canMove = on && st.preset === 'columns' && (idx < 4 ? cols.right.length < 4 : cols.left.length < 4);
-      if (canMove) {
-        n.classList.add('movable');
-        n.title = `Move to the ${idx < 4 ? 'right' : 'left'} column`;
-        n.onclick = (e) => {
-          e.stopPropagation();
-          moveStat(name);
-        };
-      }
-      const label = document.createElement('span');
-      label.className = 'label';
-      label.textContent = Overlay.ITEMS[name].short;
-      b.append(n, label);
-      b.title = name;
-      b.className = on ? 'on' : '';
-      b.disabled = !on && shown.length >= max;
-      b.onclick = () => toggleStat(name, st);
+      if (text !== '×') b.className = 'arrow';
+      b.textContent = text;
+      b.title = title;
+      b.onclick = fn;
+      if (hide) b.style.visibility = 'hidden';
       return b;
-    })
-  );
+    };
+    d.append(n, label,
+      btn('↑', 'Move up', () => nudgeStat(name, st, -1), pos === 0),
+      btn('↓', 'Move down', () => nudgeStat(name, st, 1), pos === colLen - 1),
+      btn('×', 'Remove', () => removeStat(name, st)));
+    return d;
+  };
+  const column = (title, list, baseIdx, limit, side) => {
+    const col = document.createElement('div');
+    col.className = 'slot-col';
+    if (title) col.append(Object.assign(document.createElement('h5'), { textContent: title }));
+    list.forEach((name, k) => col.append(chip(name, baseIdx + k, list.length, k)));
+    if (list.length < limit) col.append(addSelect(shown, (name) => addStat(name, st, side)));
+    return col;
+  };
+  const box = $('overlay');
+  box.classList.toggle('one', st.preset !== 'columns');
+  if (st.preset === 'columns') box.replaceChildren(column('Left', cols.left, 0, 4, 'left'), column('Right', cols.right, 4, 4, 'right'));
+  else box.replaceChildren(column('', shown, 0, max));
   $('overlayCount').textContent = `${shown.length} / ${max}`;
   $('overlayHint').textContent = PRESET_HINTS[st.preset];
   $('customTextCell').hidden = !usedAnywhere('Custom Text');
@@ -901,6 +1016,7 @@ function renderOverlay() {
   else renderBattery();
   $('fpsCell').hidden = !usedAnywhere('FPS', 'Frame Time');
   renderSensorCells();
+  renderStream();
   renderMic();
   renderTempColors();
   renderBadgeToggles();
@@ -1627,7 +1743,8 @@ const HOTKEYS = [
   ['fanBoost', 'Fan boost (100%) on / off'],
   ['brightnessUp', 'Brightness up 10%'],
   ['brightnessDown', 'Brightness down 10%'],
-  ['playPause', 'Play / pause music']
+  ['playPause', 'Play / pause music'],
+  ['peek', 'Peek at a stat page']
 ];
 let hotkeyFailed = [];
 let recording = null; // key being recorded
@@ -1678,10 +1795,28 @@ function setHotkey(key, accel) {
   return api.setSettings('hotkeys', { hotkeys }).then(() => api.setSettings('profiles', { profiles }));
 }
 
+// Which page the peek shortcut shows, and for how long.
+function peekControls() {
+  const p = s.peek || { page: 1, seconds: 10 };
+  const n = Overlay.allPages(s).length;
+  const wrap = document.createElement('p');
+  wrap.className = 'peek-row';
+  const page = document.createElement('select');
+  for (let i = 0; i < n; i++) page.append(opt(String(i), `Page ${i + 1}`));
+  page.value = String(Math.min(p.page, n - 1));
+  page.onchange = () => save('peek', { peek: { ...p, page: Number(page.value) } });
+  const secs = document.createElement('select');
+  for (const v of [5, 10, 15, 30]) secs.append(opt(String(v), `${v} seconds`));
+  secs.value = String(p.seconds);
+  secs.onchange = () => save('peek', { peek: { ...p, seconds: Number(secs.value) } });
+  wrap.append('Shows ', page, ' for ', secs, n < 2 ? '. Add a second stat page on the Screen tab first.' : ', then goes back. Press again to go back sooner.');
+  return wrap;
+}
+
 let lastHotkeyKey = '';
 function renderHotkeys(force = false) {
   const rows = hotkeyRows();
-  const key = JSON.stringify([rows, hotkeyFailed, recording]);
+  const key = JSON.stringify([rows, hotkeyFailed, recording, s.peek, Overlay.allPages(s).length]);
   if (!force && key === lastHotkeyKey) return;
   lastHotkeyKey = key;
   $('hotkeyList').replaceChildren(
@@ -1692,6 +1827,7 @@ function renderHotkeys(force = false) {
       const b = document.createElement('b');
       b.textContent = r.label;
       text.append(b);
+      if (r.key === 'peek') text.append(peekControls());
       const failed = hotkeyFailed.includes(r.key) && r.accel;
       if (failed) {
         const p = document.createElement('p');
@@ -1866,6 +2002,44 @@ $('backupRestore').onclick = async () => {
 };
 $('backupShow').onclick = () => backupFile && api.showBackup(backupFile);
 
+// ---------- drive health ----------
+
+function showDrives(d) {
+  const box = $('driveList');
+  if (!d || !d.list) {
+    box.replaceChildren(Object.assign(document.createElement('p'), { textContent: d?.checked ? "Couldn't read the drives' health." : 'Checked a couple of minutes after the app starts.' }));
+    return;
+  }
+  const rows = d.list.map((x) => {
+    const row = document.createElement('div');
+    row.className = 'drive' + (x.problems.length ? ' bad' : '');
+    const facts = [x.media && x.media !== 'Unspecified' ? x.media : '', x.bus, x.wear !== null && x.wear !== undefined ? `${x.wear}% worn` : '', x.temp ? `${fmtTemp(x.temp)}${unitSym()}` : '', x.hours ? `${Number(x.hours).toLocaleString()} hours on` : '']
+      .filter(Boolean).join(' · ');
+    row.append(
+      Object.assign(document.createElement('b'), { textContent: x.name }),
+      Object.assign(document.createElement('span'), { className: 'state', textContent: x.problems.length ? 'Problem' : 'Healthy' }),
+      Object.assign(document.createElement('span'), { className: 'facts', textContent: facts })
+    );
+    if (x.problems.length) row.append(Object.assign(document.createElement('span'), { className: 'why', textContent: x.problems.join('. ') + '. Back up anything important on it.' }));
+    return row;
+  });
+  const when = Object.assign(document.createElement('p'), { className: 'hint', textContent: `Checked ${new Date(d.checked).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` });
+  box.replaceChildren(...rows, when);
+}
+$('drivesOn').onchange = (e) => save('drives', { drives: { ...s.drives, enabled: e.target.checked } });
+$('drivesCheck').onclick = async () => {
+  $('drivesCheck').disabled = true;
+  $('drivesCheck').textContent = 'Checking…';
+  try {
+    showDrives(await api.checkDrives());
+  } finally {
+    $('drivesCheck').disabled = false;
+    $('drivesCheck').textContent = 'Check now';
+  }
+};
+api.onDrives?.(showDrives);
+api.getDrives?.().then(showDrives);
+
 // ---------- render ----------
 
 function render() {
@@ -1887,6 +2061,8 @@ function render() {
   $('closeToTray').checked = s.closeToTray !== false;
   $('updAuto').checked = s.updates?.auto !== false;
   renderNight();
+  renderScreenOpts();
+  $('drivesOn').checked = s.drives?.enabled !== false;
   renderHistoryControls();
   renderAlerts();
   renderProfiles();

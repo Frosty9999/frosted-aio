@@ -14,6 +14,8 @@ const Backup = require('./backup');
 const { RemoteServer, lanAddresses, newPin } = require('./remote');
 const { FpsMeter, batteryLevels } = require('./fps');
 const { FanTuner } = require('./fantune');
+const { checkDrives } = require('./drives');
+const { fetchStream } = require('./stream');
 const { ensureElevated, isElevated, log: launchLog } = require('./elevate');
 
 // --ui-test (development only): the full app with a throwaway settings folder and no cooler connection,
@@ -89,6 +91,14 @@ const DEFAULTS = {
   splitRight: '',
   poweronMedia: 'default_poweron.mp4.h264_2240x1080',
   standbyMedia: 'default_standby.mp4.h264_2240x1080',
+  // Turn the video 180° (for a pump mounted upside down). The cooler doesn't turn the stats text.
+  display: { flip: false },
+  // Idle video: play another full-screen video while the PC is idle, then go back.
+  idleVideo: { enabled: false, minutes: 10, media: '' },
+  // Drive health check (shortly after start, then every 6 hours). warned: problem key -> last notification time.
+  drives: { enabled: true, warned: {} },
+  // Viewers / Followers items: Twitch channel (via decapi.me), or YouTube with the user's own API key.
+  stream: { platform: 'twitch', channel: '', youtubeKey: '' },
   overlay: ['CPU Temperature', 'CPU Usage', 'CPU Power', 'Memory Usage', 'GPU Temperature', 'GPU Usage', 'GPU Power', 'Clock'],
   textColor: '#dcdcdc',
   badges: { cpu: true, gpu: true }, // CPU/GPU name pills at the top of the screen, like KANALI
@@ -124,7 +134,9 @@ const DEFAULTS = {
   // pump: warn when the pump's speed drops under pumpMin RPM for 10 s (after it was seen running normally).
   alerts: { enabled: true, cpu: 95, gpu: 88, seconds: 5, notify: true, fanBoost: true, redText: true, pump: true, pumpMin: 500 },
   // Global keyboard shortcuts (Electron accelerators, '' = off). Profile shortcuts live on each profile.
-  hotkeys: { toggleScreen: '', nextProfile: '', toggleNight: '', fanBoost: '', brightnessUp: '', brightnessDown: '', playPause: '' },
+  hotkeys: { toggleScreen: '', nextProfile: '', toggleNight: '', fanBoost: '', brightnessUp: '', brightnessDown: '', playPause: '', peek: '' },
+  // Peek shortcut: show stat page `page` (0 = page 1) for `seconds`, then go back.
+  peek: { page: 1, seconds: 10 },
   // Phone remote: web page on the home network, signed in with a 6-digit PIN.
   remote: { enabled: false, port: 8457, pin: '' },
   closeToTray: true,
@@ -175,7 +187,7 @@ function loadSettings(from) {
   settings = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
   // Grouped settings: fill in any options added since the file was saved.
-  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
+  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
@@ -232,13 +244,35 @@ function setStatus(s, detail = '') {
 
 // ---------- screen config (Panorama SE / Panorama, 2240x1080) ----------
 
+// Rotation is in degrees. Tested on a Panorama SE: media_rotation 180 turns the video upside down, but
+// ui_rotation 180 leaves the stats text upright (90/270 turn both, sideways), and "mirror" is ignored.
+const ROTATE_180 = 180;
+const DEFAULT_POWERON = 'default_poweron.mp4.h264_2240x1080';
+const DEFAULT_STANDBY = 'default_standby.mp4.h264_2240x1080';
+
+// Idle video: on once Windows has seen no input for the chosen minutes (checked every second).
+let idleVideoOn = false;
+const idleVideoWanted = () => {
+  const v = settings.idleVideo;
+  return !!(v.enabled && v.media && powerMonitor.getSystemIdleTime() >= Math.max(1, Number(v.minutes) || 10) * 60);
+};
+function checkIdleVideo() {
+  const want = idleVideoWanted();
+  if (want === idleVideoOn) return;
+  idleVideoOn = want;
+  log(want ? `idle video: ${settings.idleVideo.media}` : 'idle video: back');
+  if (bridge?.device && screenReady()) bridge.setUserConfig(userConfig());
+}
+
 function userConfig() {
+  const idle = idleVideoOn && settings.idleVideo.media;
+  const turn = settings.display.flip ? ROTATE_180 : 0; // video only (see ROTATE_180)
   return {
-    poweronConfig: { mediaFile: settings.poweronMedia },
-    standbyConfig: { enable: settings.standby, mediaFile: settings.standbyMedia },
+    poweronConfig: { mediaFile: settings.poweronMedia || DEFAULT_POWERON },
+    standbyConfig: { enable: settings.standby, mediaFile: settings.standbyMedia || DEFAULT_STANDBY },
     workConfig: {
-      mediaMode: settings.layout === 'dual' ? 'MediaMode_Dual' : 'MediaMode_Single',
-      singleModeMediaFile: settings.media,
+      mediaMode: settings.layout === 'dual' && !idle ? 'MediaMode_Dual' : 'MediaMode_Single',
+      singleModeMediaFile: idle || settings.media,
       dualModeLeftMediaFile: settings.splitLeft,
       dualModeRightMediaFile: settings.splitRight,
       loopMode: 'LoopMode_Single'
@@ -248,7 +282,7 @@ function userConfig() {
       backlightEnable: settings.screenOn && sentBrightness > 0, // night mode at 0% turns the screen off
       mirror: false,
       uiRotation: 0,
-      mediaRotation: 0
+      mediaRotation: turn
     }
   };
 }
@@ -325,7 +359,7 @@ function mediaCommand(cmd) {
 const ALERT_COLOR = '#ff4d4d';
 // The page being shown (overlay pages), then red text during an alert (which also replaces the temperature colours).
 function overlaySettings() {
-  let s = Overlay.withPage(settings, pageIndex);
+  let s = peekPage !== null ? { ...settings, overlay: Overlay.allPages(settings)[peekPage] || settings.overlay } : Overlay.withPage(settings, pageIndex);
   if (lockedNow()) {
     // Locked: just the time and date along the bottom.
     s = { ...s, overlay: ['Clock', 'Date'], overlayStyle: { ...Overlay.style(s.overlayStyle), preset: 'row' }, nowPlaying: { ...s.nowPlaying, enabled: false }, badges: { cpu: false, gpu: false } };
@@ -345,9 +379,33 @@ function schedulePages() {
   if (n < 2) return;
   pageTimer = setInterval(() => {
     pageIndex = (pageIndex + 1) % Overlay.pageCount(settings);
+    if (peekPage !== null) return;
     if (bridge?.device) appliers.overlay();
     win?.webContents.send('page', pageIndex);
   }, Overlay.pagesOptions(settings.overlayPages).seconds * 1000);
+}
+
+// ---------- peek (shortcut: show one stat page for a few seconds) ----------
+
+let peekPage = null;
+let peekTimer = null;
+function peek() {
+  clearTimeout(peekTimer);
+  if (peekPage !== null) return endPeek(); // pressed again: back now
+  const pages = Overlay.allPages(settings);
+  let page = Math.max(0, Math.round(Number(settings.peek.page) || 0));
+  if (page >= pages.length) page = pages.length > 1 ? 1 : 0;
+  peekPage = page;
+  log('peek: page', page + 1);
+  if (bridge?.device) appliers.overlay();
+  win?.webContents.send('page', peekPage);
+  peekTimer = setTimeout(endPeek, Math.max(3, Math.min(60, Number(settings.peek.seconds) || 10)) * 1000);
+}
+function endPeek() {
+  clearTimeout(peekTimer);
+  peekPage = null;
+  if (bridge?.device) appliers.overlay();
+  win?.webContents.send('page', pageIndex);
 }
 
 // ---------- temperature colour steps ----------
@@ -447,6 +505,94 @@ const gameInfo = () => {
   return game ? { app: game.app, seconds: (Date.now() - game.since) / 1000 } : null;
 };
 
+// ---------- drive health (drives.js) ----------
+
+let driveList = null; // last result, null = not checked yet
+let driveChecked = 0;
+let driveTimer = null;
+let driveBusy = null;
+
+async function runDriveCheck() {
+  if (driveBusy) return driveBusy;
+  driveBusy = (async () => {
+    const list = uiTest
+      ? [
+          { id: 'A1', name: 'KINGSTON SNV3S2000G', media: 'SSD', bus: 'NVMe', health: 'Healthy', status: 'OK', wear: 3, temp: 41, readErrors: 0, writeErrors: 0, hours: 2210, problems: [] },
+          { id: 'B2', name: 'ST4000LM024-2AN17V', media: 'HDD', bus: 'SATA', health: process.env.FROSTED_DRIVE ? 'Warning' : 'Healthy', status: 'OK', wear: null, temp: 36, readErrors: process.env.FROSTED_DRIVE ? 4 : 0, writeErrors: 0, hours: 18800, problems: process.env.FROSTED_DRIVE ? ['Windows reports its health as "Warning"', '4 uncorrected read/write errors'] : [] }
+        ]
+      : await checkDrives();
+    driveChecked = Date.now();
+    if (!list) {
+      log('drive health: check failed');
+      return driveList;
+    }
+    driveList = list;
+    const bad = list.filter((d) => d.problems.length);
+    if (bad.length) log('drive health:', bad.map((d) => `${d.name}: ${d.problems.join('; ')}`));
+    // Notify once a day per drive and problem.
+    const warned = { ...(settings.drives.warned || {}) };
+    let changed = false;
+    for (const d of bad) {
+      const key = `${d.id}|${d.problems.join('|')}`;
+      if (Date.now() - (warned[key] || 0) < 24 * 3600 * 1000) continue;
+      warned[key] = Date.now();
+      changed = true;
+      toast(`Drive problem: ${d.name}`, `${d.problems.join('. ')}. Back up anything important on it soon.`);
+    }
+    if (changed) {
+      settings.drives = { ...settings.drives, warned };
+      saveSettings();
+    }
+    win?.webContents.send('drives', { list: driveList, checked: driveChecked });
+    return driveList;
+  })().finally(() => (driveBusy = null));
+  return driveBusy;
+}
+
+function scheduleDriveChecks() {
+  clearTimeout(driveTimer);
+  clearInterval(driveTimer);
+  driveTimer = null;
+  if (!settings.drives.enabled) return;
+  driveTimer = setTimeout(() => {
+    runDriveCheck();
+    driveTimer = setInterval(runDriveCheck, 6 * 3600 * 1000);
+  }, uiTest ? 2000 : 2 * 60 * 1000);
+}
+
+// ---------- streaming stats (stream.js) ----------
+
+let streamInfo = null;
+let streamTimer = null;
+let streamKey = '';
+async function refreshStream() {
+  const st = settings.stream;
+  if (uiTest) {
+    streamInfo = st.platform === 'youtube' ? { platform: 'youtube', channel: st.channel || '@you', followers: 48200 } : { platform: 'twitch', channel: st.channel || 'you', live: true, viewers: 128, followers: 5321, uptime: '1 hour, 4 minutes' };
+    return;
+  }
+  try {
+    streamInfo = await fetchStream(st);
+  } catch (e) {
+    streamInfo = { platform: st.platform, channel: st.channel, error: String(e.message || e).slice(0, 120) };
+  }
+  if (streamInfo.error) log('stream stats:', streamInfo.error);
+}
+function scheduleStream() {
+  const st = settings.stream;
+  const want = overlayUses('Viewers', 'Followers') && !!String(st.channel || '').trim() && !quitting;
+  const key = want ? JSON.stringify(st) : '';
+  if (key === streamKey) return;
+  streamKey = key;
+  clearInterval(streamTimer);
+  streamTimer = null;
+  streamInfo = null;
+  if (!want) return;
+  refreshStream();
+  // YouTube's free quota is per day: subscribers every 5 minutes is plenty.
+  streamTimer = setInterval(refreshStream, (st.platform === 'youtube' ? 300 : 60) * 1000);
+}
+
 // ---------- any-sensor items ----------
 
 function fmtSensor(type, v) {
@@ -530,6 +676,7 @@ function updateHelpers() {
     game = null;
   }
   watchSensors();
+  scheduleStream();
   const wantBattery = overlayUses('Battery') && !quitting;
   if (wantBattery && !batteryTimer) {
     refreshBatteries();
@@ -559,7 +706,7 @@ function runConfig() {
   return { labelGroups };
 }
 
-const overlayStats = () => ({ ...stats, fanPower: lastFanPower ?? 0, fps: fpsInfo(), custom: customSensors(), uptime: require('os').uptime(), game: gameInfo() });
+const overlayStats = () => ({ ...stats, fanPower: lastFanPower ?? 0, fps: fpsInfo(), custom: customSensors(), uptime: require('os').uptime(), game: gameInfo(), stream: streamInfo });
 
 // ---------- CPU / GPU badges ----------
 // The hardware-name pills KANALI drew at the top of the screen: white text on a horizontal gradient in
@@ -702,6 +849,11 @@ const appliers = {
   fan: () => applyFan(true),
   unit: () => bridge.setRunConfig(runConfig()),
   mic: () => appliers.overlay(),
+  display: () => screenReady() && bridge.setUserConfig(userConfig()),
+  idleVideo: () => {
+    idleVideoOn = idleVideoWanted();
+    if (screenReady()) bridge.setUserConfig(userConfig());
+  },
   lock: () => {
     if (!locked) return;
     appliers.overlay();
@@ -770,6 +922,7 @@ async function tick() {
   if (bridge?.device) {
     applyFan();
     applyNight();
+    checkIdleVideo();
   }
   if (settings.history.enabled && haveTemp) {
     history ||= new StatsHistory(historyDir());
@@ -782,8 +935,9 @@ async function tick() {
 
 const liveStats = () => ({
   ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost,
-  micMuted, locked: lockedNow(), game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
-  fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: pageIndex, tempSteps, fanTune: fanTuner?.state || null
+  micMuted, locked: lockedNow(), stream: streamInfo, game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
+  peeking: peekPage !== null,
+  fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: peekPage ?? pageIndex, tempSteps, fanTune: fanTuner?.state || null
 });
 
 let lastLayoutKey = null;
@@ -1306,6 +1460,9 @@ ipcMain.handle('media:delete', (_e, fileName) => {
   if (settings.splitLeft === fileName) (settings.splitLeft = ''), (changed = true);
   if (settings.splitRight === fileName) (settings.splitRight = ''), (changed = true);
   if (settings.layout === 'dual' && !settings.splitLeft && !settings.splitRight) (settings.layout = 'single'), (changed = true);
+  if (settings.poweronMedia === fileName) (settings.poweronMedia = DEFAULT_POWERON), (changed = true);
+  if (settings.standbyMedia === fileName) (settings.standbyMedia = DEFAULT_STANDBY), (changed = true);
+  if (settings.idleVideo.media === fileName) (settings.idleVideo = { ...settings.idleVideo, media: '', enabled: false }), (idleVideoOn = false), (changed = true);
   // Other profiles may use it too: point them at the same fallback.
   for (const p of settings.profiles) {
     const d = p.data;
@@ -1385,6 +1542,7 @@ function changeSettings(section, patch, { notify = false } = {}) {
     const port = Number(patch.remote.port);
     patch = { ...patch, remote: { ...settings.remote, enabled: !!patch.remote.enabled, port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : settings.remote.port } };
   }
+  if (section === 'drives' && patch.drives) patch = { ...patch, drives: { ...settings.drives, enabled: !!patch.drives.enabled } };
   settings = { ...settings, ...patch };
   settings.media = firstFileName(settings.media);
   // Profile settings are saved into the active profile as well.
@@ -1393,6 +1551,7 @@ function changeSettings(section, patch, { notify = false } = {}) {
   saveSettings();
   if (section === 'nowPlaying') applyNowPlayingSetting();
   else if (section === 'updates') scheduleUpdateChecks();
+  else if (section === 'drives') scheduleDriveChecks();
   else if (section === 'alerts') checkAlerts();
   else if (section === 'hotkeys' || section === 'profiles') registerHotkeys();
   else if (section === 'remote') applyRemote();
@@ -1537,6 +1696,7 @@ const actions = {
     buildTrayMenu();
   },
   playPause: () => mediaCommand('play-pause'),
+  peek: () => peek(),
   media: (cmd) => mediaCommand(cmd),
   show: (fileName) => {
     const m = deviceMedia.find((x) => x.fileName === fileName && !x.half);
@@ -1547,7 +1707,10 @@ const actions = {
 
 // ---------- global hotkeys ----------
 
-const HOTKEY_ACTIONS = ['toggleScreen', 'nextProfile', 'toggleNight', 'fanBoost', 'brightnessUp', 'brightnessDown', 'playPause'];
+// UI tests reach these through the main-process inspector.
+if (uiTest) globalThis.__frosted = { actions, overlaySettings: () => overlaySettings(), userConfig: () => userConfig(), runDriveCheck };
+
+const HOTKEY_ACTIONS = ['toggleScreen', 'nextProfile', 'toggleNight', 'fanBoost', 'brightnessUp', 'brightnessDown', 'playPause', 'peek'];
 let hotkeyFailed = []; // keys of shortcuts Windows wouldn't give us (in use by another program, or a duplicate)
 let hotkeysPaused = false;
 
@@ -1674,6 +1837,8 @@ ipcMain.handle('sensors:list', async () => {
   }
   return sensors?.list ? sensors.list() : [];
 });
+ipcMain.handle('drives:get', () => ({ list: driveList, checked: driveChecked }));
+ipcMain.handle('drives:check', async () => ({ list: await runDriveCheck(), checked: driveChecked }));
 ipcMain.handle('battery:list', async () => (Date.now() - batteryChecked > 15000 ? refreshBatteries() : batteries));
 ipcMain.handle('remote:newPin', async () => {
   settings.remote = { ...settings.remote, pin: newPin() };
@@ -1785,6 +1950,7 @@ function referencedFiles(s = settings) {
   for (const d of [s, ...(s.profiles || []).map((p) => p.data || {})]) {
     for (const k of ['media', 'splitLeft', 'splitRight']) if (d[k]) names.add(d[k]);
   }
+  for (const n of [s.poweronMedia, s.standbyMedia, s.idleVideo?.media]) if (n) names.add(n);
   return [...names].filter((n) => !/^default_/.test(n));
 }
 
@@ -1961,6 +2127,7 @@ app.whenReady().then(() => {
   registerHotkeys();
   scheduleAutoSwitch();
   overlayChanged();
+  scheduleDriveChecks();
   if (settings.remote.enabled) applyRemote();
   if (uiTest) {
     // Feed the page sample stats every second, like a connected cooler would.

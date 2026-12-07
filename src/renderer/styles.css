@@ -564,3 +564,49 @@ button.ghost.danger:hover { color: #f5a3a3; border-color: rgba(240, 107, 107, 0.
 .side-pick .hint { white-space: nowrap; }
 .stat-list button.on .n.movable { cursor: pointer; }
 .stat-list button.on .n.movable:hover { outline: 1px solid currentColor; }
+
+/* Stat picker: the chosen stats per column, and an "Add stat" dropdown in the next free slot. */
+.slot-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.slot-cols.one { grid-template-columns: 1fr; }
+.slot-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.slot-col h5 { margin: 0 2px 2px; font-size: 11.5px; color: var(--faint); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.chip-stat { display: flex; align-items: center; gap: 6px; background: var(--accent); color: var(--bg); border-radius: 9px; padding: 5px 6px 5px 6px; font-size: 12.5px; min-width: 0; }
+.chip-stat .n { font-size: 10.5px; font-weight: 700; background: rgba(0, 0, 0, 0.16); border-radius: 5px; padding: 1px 5px; flex: none; }
+.chip-stat .n.movable { cursor: pointer; }
+.chip-stat .n.movable:hover { background: rgba(0, 0, 0, 0.3); }
+.chip-stat .label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip-stat button { background: none; border: 0; color: inherit; padding: 0 3px; font-size: 14px; line-height: 1; opacity: 0.65; }
+.chip-stat button:hover { opacity: 1; }
+.add-stat { width: 100%; font-size: 12.5px; padding: 5px 8px; border: 1px dashed var(--line); border-radius: 9px; background: none; color: var(--muted); }
+.add-stat:hover { border-color: var(--faint); color: var(--text); }
+.slot-empty { height: 6px; }
+/* Columns stacked (Left above Right) so names fit; arrows show on hover. */
+.slot-cols { grid-template-columns: 1fr; gap: 12px; }
+.chip-stat button.arrow { opacity: 0; }
+.chip-stat:hover button.arrow { opacity: 0.65; }
+.chip-stat:hover button.arrow:hover { opacity: 1; }
+
+/* Pump screen options */
+.opts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px 24px; }
+.opt-sel { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.opt-sel select { flex: 1; min-width: 0; max-width: 300px; }
+.idle-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.idle-row.off select, .idle-row.off .hint { opacity: 0.4; pointer-events: none; }
+.screen-opts > .hint { margin: 12px 0 0; }
+
+/* Drive health */
+.drives-item { align-items: flex-start; }
+.drive-list { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.drive-list p { margin: 0; }
+.drive { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.drive b { font-weight: 600; }
+.drive .state { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(125, 211, 192, 0.4); color: var(--accent); }
+.drive.bad .state { border-color: rgba(240, 107, 107, 0.5); color: #f5a3a3; }
+.drive .facts { color: var(--faint); font-size: 12px; }
+.drive .why { color: #f5a3a3; font-size: 12px; width: 100%; }
+
+.stream-cell { flex-wrap: wrap; }
+.stream-cell .text-in { width: 160px; }
+
+.peek-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.peek-row select { font-size: 12px; padding: 3px 6px; }

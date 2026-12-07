@@ -124,6 +124,30 @@
           <p class="hint">0% turns the pump screen off. Your normal brightness comes back automatically.</p>
         </div>
 
+        <div class="night card screen-opts">
+          <div class="night-head"><b>Pump screen options</b></div>
+          <div class="opts-grid">
+            <label class="check" title="For a pump mounted upside down. The cooler turns the video only; the stats text stays as it is."><input type="checkbox" id="dispFlip" /><span>Turn the video upside down (180°)</span></label>
+            <label class="opt-sel">Boot video <select id="bootMedia"></select></label>
+            <label class="opt-sel">Standby video <select id="standbyMedia"></select></label>
+          </div>
+          <div class="idle-row">
+            <label class="check"><input type="checkbox" id="idleOn" /><span>When the PC is idle for</span></label>
+            <select id="idleMinutes">
+              <option value="2">2 minutes</option>
+              <option value="5">5 minutes</option>
+              <option value="10">10 minutes</option>
+              <option value="15">15 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="60">1 hour</option>
+            </select>
+            <span class="hint inline">play</span>
+            <select id="idleMedia"></select>
+          </div>
+          <p class="hint">Turning works on the video only: the cooler keeps the stats text the normal way up. The boot video plays while the PC starts. The standby video plays while it sleeps (turn it on or off in Settings).
+            The idle video replaces the normal one until you use the PC again.</p>
+        </div>
+
         <div class="row-head section">
           <h4>Layout</h4>
           <div class="seg" id="layout">
@@ -219,6 +243,16 @@
                 <span class="hint inline" id="batteryHint"></span>
               </div>
               <div class="style-cell grow sensor-cells" id="sensorCells" hidden></div>
+              <div class="style-cell grow stream-cell" id="streamCell" hidden>
+                <span class="color-label">Streaming</span>
+                <select id="streamPlatform" aria-label="Platform">
+                  <option value="twitch">Twitch</option>
+                  <option value="youtube">YouTube</option>
+                </select>
+                <input type="text" class="text-in" id="streamChannel" maxlength="80" spellcheck="false" placeholder="Channel name" />
+                <input type="password" class="text-in" id="streamKey" maxlength="80" spellcheck="false" placeholder="YouTube API key" autocomplete="off" />
+                <span class="hint inline" id="streamHint"></span>
+              </div>
               <div class="style-cell grow" id="fpsCell" hidden>
                 <span class="color-label">FPS</span>
                 <span class="hint inline" id="fpsHint">The frame rate of the game or program in front, measured with Intel PresentMon.</span>
@@ -288,15 +322,7 @@
               <span id="pickerTitle">Stats to show</span>
               <span class="hint inline" id="overlayCount">0 / 8</span>
             </div>
-            <div class="side-pick" id="sidePick">
-              <span class="hint inline">Add new stats to the</span>
-              <div class="seg" id="ovSide">
-                <button data-v="left">Left</button>
-                <button data-v="right">Right</button>
-              </div>
-              <span class="hint inline">column</span>
-            </div>
-            <div class="stat-list" id="overlay"></div>
+            <div class="slot-cols" id="overlay"></div>
             <p class="hint" id="overlayHint">Picked in order: L1–L4 fill the left column, R1–R4 the right.</p>
             <div class="picker-head badges-head"><span>Hardware badges</span></div>
             <div class="stat-list single">
@@ -558,6 +584,18 @@
               <div class="progress"><i id="backupBar"></i></div>
             </div>
             <button class="ghost" id="backupShow" hidden>Show file</button>
+          </div>
+        </div>
+
+        <h4>Drive health</h4>
+        <div class="list tight">
+          <div class="item">
+            <div><b>Warn me about failing drives</b><p>Checks Windows' health report for every drive (including the drive's own failure prediction), wear and uncorrected errors, every 6 hours.</p></div>
+            <label class="switch"><input type="checkbox" id="drivesOn" /><span></span></label>
+          </div>
+          <div class="item drives-item">
+            <div class="drive-list" id="driveList"><p>Not checked yet.</p></div>
+            <button class="ghost" id="drivesCheck">Check now</button>
           </div>
         </div>
 

@@ -153,8 +153,46 @@
       }
     };
   }
+  // Streaming (main.js fills stats.stream from stream.js).
+  const count = (n) => {
+    if (n === null || n === undefined || !Number.isFinite(n)) return '--';
+    if (n < 10000) return n.toLocaleString('en-US');
+    if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e5 ? 1 : 0)}K`;
+    return `${(n / 1e6).toFixed(n < 1e7 ? 2 : 1)}M`;
+  };
+  ITEMS.Viewers = {
+    short: 'Viewers',
+    title: 'Viewers',
+    get: (s) => {
+      const t = s.stream;
+      if (!t || t.error || t.platform === 'youtube') return { title: 'Viewers', value: '--', unit: '' };
+      return t.live ? { title: 'Live viewers', value: count(t.viewers), unit: '' } : { title: 'Viewers', value: 'Offline', unit: '' };
+    }
+  };
+  ITEMS.Followers = {
+    short: 'Followers',
+    title: 'Followers',
+    get: (s) => {
+      const t = s.stream;
+      const title = t?.platform === 'youtube' ? 'Subscribers' : 'Followers';
+      return { title, value: t && !t.error ? count(t.followers) : '--', unit: '' };
+    }
+  };
+
+  // How the "Add stat" dropdown groups the items.
+  const ITEM_GROUPS = [
+    ['CPU', ['CPU Temperature', 'CPU Usage', 'CPU Frequency', 'CPU Power']],
+    ['Graphics card', ['GPU Temperature', 'GPU Usage', 'GPU Frequency', 'GPU Power']],
+    ['Memory and drive', ['Memory Usage', 'Memory Frequency', 'Disk Usage']],
+    ['Cooling', ['Fan Power', 'Fan Speed', 'Pump Speed']],
+    ['Gaming', ['FPS', 'Frame Time', 'Game Time']],
+    ['Network and streaming', ['Network Down', 'Network Up', 'Viewers', 'Followers']],
+    ['Time', ['Clock', 'Date', 'Uptime']],
+    ['Other', ['Custom Text', 'Battery', 'Microphone', 'Sensor 1', 'Sensor 2', 'Sensor 3']]
+  ];
+
   // Items whose title can change while showing (sent with the per-second text).
-  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time'];
+  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time', 'Viewers', 'Followers'];
   const TEMP_ITEMS = { 'CPU Temperature': 'cpu', 'GPU Temperature': 'gpu' };
   const ITEM_ORDER = Object.keys(ITEMS);
 
@@ -452,7 +490,7 @@
   }
 
   const api = {
-    W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
+    ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
     bannerGroups, placed, columns, fromColumns, compact, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };

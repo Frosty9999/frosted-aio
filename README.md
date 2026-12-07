@@ -15,10 +15,12 @@ software is needed or included.
   - On/off, brightness and the standby animation.
   - Full-screen video, or split screen with a separate image, GIF or video on each side.
   - Uploading converts your files to the cooler's format. Delete files stored on the cooler.
+  - Your own boot and standby videos, an idle video while you're away, and turning the video upside down.
 - **Stats overlay:** up to 8 items, including temperatures, usage, clocks, power, RAM, network speed, disk,
   fan %, clock, date, custom text, the game's FPS and frame time, the battery of a Bluetooth controller or
-  headset, uptime, game time, microphone state, and up to 3 of any sensor LibreHardwareMonitor can read (SSD,
-  motherboard, RAM, case fans...). Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
+  headset, uptime, game time, microphone state, Twitch viewers and followers (or YouTube subscribers), and up
+  to 3 of any sensor LibreHardwareMonitor can read (SSD, motherboard, RAM, case fans...). Stats are picked
+  per column from a grouped dropdown. Choose a layout preset, any of the cooler's 34 built-in fonts (Roboto in 9 weights with italics, Roboto Condensed, Orbitron), size and any colour,
   plus CPU/GPU brand badges. Temperatures can fade from cool to hot colours, and up to 5 stat pages can take
   turns on the screen.
 - **Now Playing:** the song Windows' media controls report (Spotify, browsers and more), as a centred line at
@@ -29,9 +31,10 @@ software is needed or included.
   on automatically while a chosen game or program runs, and switches back when it closes.
 - **Temperature alerts:** a Windows notification, fans at 100% and red overlay text when the CPU or GPU stays
   over your limit. A **pump warning** does the same, with "PUMP STOPPED" on the screen, if the pump stops.
+- **Drive health:** a warning when Windows reports a drive failing, heavily worn or with uncorrected errors.
 - **Mic muted banner:** a red "MIC MUTED" on the pump screen while Windows' microphone is muted.
 - **Keyboard shortcuts:** system-wide keys for screen on/off, next profile, night mode, fan boost, brightness,
-  play/pause and each profile.
+  play/pause, peeking at a stat page for a few seconds, and each profile.
 - **Phone remote:** a page for your phone's browser on the home network (scan the QR code, sign in with a
   6-digit PIN) to switch profiles and videos, change brightness, and toggle night mode and fan boost.
 - **Night mode:** dim or turn off the screen on a schedule, when the PC is idle, or while Windows is locked
@@ -70,6 +73,8 @@ software is needed or included.
 | `src/profiles.js` | Profiles and the running-program check for auto-switching. |
 | `src/fps.js` | FPS counter (Intel PresentMon) and Bluetooth battery levels. |
 | `src/fantune.js` | Automatic fan-curve tuning. |
+| `src/drives.js` | Drive health from Windows' Storage cmdlets. |
+| `src/stream.js` | Twitch stats (via decapi.me) and YouTube subscribers (YouTube Data API, your own key). |
 | `src/remote.js`, `src/remote/` | The phone remote's web server and page. It only answers devices on the local network, and needs the PIN. |
 
 Connecting is three requests: `get_device_info`, `get_sys_config`, then `get_device_auth`, which the cooler
