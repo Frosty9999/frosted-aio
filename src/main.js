@@ -95,6 +95,8 @@ const DEFAULTS = {
   display: { flip: false },
   // Idle video: play another full-screen video while the PC is idle, then go back.
   idleVideo: { enabled: false, minutes: 10, media: '' },
+  // Names you gave videos on the cooler: { deviceFileName: 'My name' }.
+  mediaNames: {},
   // Drive health check (shortly after start, then every 6 hours). warned: problem key -> last notification time.
   drives: { enabled: true, warned: {} },
   // Viewers / Followers items: Twitch channel (via decapi.me), or YouTube with the user's own API key.
@@ -193,6 +195,7 @@ function loadSettings(from) {
   settings.splitRight = firstFileName(settings.splitRight);
   if (!['single', 'dual'].includes(settings.layout)) settings.layout = 'single';
   settings.overlayPages = Overlay.pagesOptions(settings.overlayPages);
+  settings.mediaNames = settings.mediaNames && typeof settings.mediaNames === 'object' && !Array.isArray(settings.mediaNames) ? settings.mediaNames : {};
   settings.sensorItems = DEFAULTS.sensorItems.map((d, i) => ({ ...d, ...(Array.isArray(saved.sensorItems) && saved.sensorItems[i] && typeof saved.sensorItems[i] === 'object' ? saved.sensorItems[i] : {}) }));
   // First start with profiles: today's settings become the "Default" profile.
   settings.profiles = Profiles.normalize(settings.profiles, settings);
@@ -1460,6 +1463,10 @@ ipcMain.handle('media:delete', (_e, fileName) => {
   if (settings.splitLeft === fileName) (settings.splitLeft = ''), (changed = true);
   if (settings.splitRight === fileName) (settings.splitRight = ''), (changed = true);
   if (settings.layout === 'dual' && !settings.splitLeft && !settings.splitRight) (settings.layout = 'single'), (changed = true);
+  if (settings.mediaNames[fileName]) {
+    const { [fileName]: _gone, ...rest } = settings.mediaNames;
+    settings.mediaNames = rest;
+  }
   if (settings.poweronMedia === fileName) (settings.poweronMedia = DEFAULT_POWERON), (changed = true);
   if (settings.standbyMedia === fileName) (settings.standbyMedia = DEFAULT_STANDBY), (changed = true);
   if (settings.idleVideo.media === fileName) (settings.idleVideo = { ...settings.idleVideo, media: '', enabled: false }), (idleVideoOn = false), (changed = true);
@@ -1541,6 +1548,11 @@ function changeSettings(section, patch, { notify = false } = {}) {
   if (section === 'remote' && patch.remote) {
     const port = Number(patch.remote.port);
     patch = { ...patch, remote: { ...settings.remote, enabled: !!patch.remote.enabled, port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : settings.remote.port } };
+  }
+  if (section === 'mediaNames' && patch.mediaNames) {
+    const clean = {};
+    for (const [k, v] of Object.entries(patch.mediaNames || {})) if (typeof v === 'string' && v.trim()) clean[k] = v.trim().slice(0, 60);
+    patch = { ...patch, mediaNames: clean };
   }
   if (section === 'drives' && patch.drives) patch = { ...patch, drives: { ...settings.drives, enabled: !!patch.drives.enabled } };
   settings = { ...settings, ...patch };
@@ -1788,7 +1800,7 @@ function remoteState() {
     activeProfile: settings.activeProfile,
     layout: settings.layout,
     current: settings.media,
-    media: deviceMedia.filter((m) => !m.half).map((m) => ({ fileName: m.fileName, name: m.fileName.replace(/\.h264_\d+x\d+$/, '').replace(/\.(mp4|mov|gif|png|jpg|mkv|webm)$/i, ''), thumb: !!m.thumb })),
+    media: deviceMedia.filter((m) => !m.half).map((m) => ({ fileName: m.fileName, name: settings.mediaNames[m.fileName] || m.fileName.replace(/\.h264_\d+x\d+$/, '').replace(/\.(mp4|mov|gif|png|jpg|mkv|webm)$/i, ''), thumb: !!m.thumb })),
     nowPlaying: nowPlaying.title ? { title: nowPlaying.title, artist: nowPlaying.artist || '', playing: !!nowPlaying.playing } : {}
   };
 }

@@ -24,6 +24,8 @@ const fmtTemp = (c) => (s?.unit === 'Fahrenheit' ? Math.round(c * 1.8 + 32) : Ma
 const unitSym = () => (s?.unit === 'Fahrenheit' ? '°F' : '°C');
 const fileUrl = (p) => 'file:///' + encodeURI(p.replace(/\\/g, '/')).replace(/#/g, '%23');
 const prettyName = (f) => f.replace(/\.h264_\d+x\d+$/, '').replace(/\.(mp4|mov|gif|png|jpg)$/i, '');
+// The name you gave a video (Settings: mediaNames), else its file name.
+const mediaName = (f) => (f && s?.mediaNames?.[f]) || prettyName(f || '');
 
 async function save(section, patch) {
   s = await api.setSettings(section, patch);
@@ -457,8 +459,8 @@ const DEFAULT_STANDBY = 'default_standby.mp4.h264_2240x1080';
 function mediaOptions(sel, current, first) {
   const full = media.filter((m) => !m.half);
   const opts = [first];
-  for (const m of full) opts.push(opt(m.fileName, m.readOnly ? `${prettyName(m.fileName)} (built in)` : prettyName(m.fileName)));
-  if (current && !opts.some((o) => o.value === current)) opts.push(opt(current, prettyName(current)));
+  for (const m of full) opts.push(opt(m.fileName, m.readOnly && !s.mediaNames?.[m.fileName] ? `${mediaName(m.fileName)} (built in)` : mediaName(m.fileName)));
+  if (current && !opts.some((o) => o.value === current)) opts.push(opt(current, mediaName(current)));
   sel.replaceChildren(...opts);
   sel.value = current || first.value;
 }
@@ -533,7 +535,7 @@ function hoverPlay(tile, m) {
 async function deleteItem(m) {
   const inUse = [s.media, s.splitLeft, s.splitRight].includes(m.fileName);
   const msg =
-    `Delete "${prettyName(m.fileName)}" from your cooler?\n\nThis permanently removes it from the cooler and can't be undone.` +
+    `Delete "${mediaName(m.fileName)}" from your cooler?\n\nThis permanently removes it from the cooler and can't be undone.` +
     (inUse ? '\nIt is on screen now, so the screen will switch to another item.' : '');
   if (!confirm(msg)) return;
   try {
@@ -565,7 +567,15 @@ function tileFor(m, { selected, onPick, badge }) {
   }
   const name = document.createElement('div');
   name.className = 'name';
-  name.textContent = prettyName(m.fileName);
+  const label = document.createElement('span');
+  label.className = 'rename';
+  label.textContent = mediaName(m.fileName);
+  label.title = 'Click to rename';
+  label.onclick = (e) => {
+    e.stopPropagation();
+    startRename(m, name);
+  };
+  name.append(label);
   t.append(name);
   if (!m.readOnly) {
     const x = document.createElement('button');
@@ -582,6 +592,47 @@ function tileFor(m, { selected, onPick, badge }) {
   return t;
 }
 
+// Click a video's name to rename it. Names live in Frosted-AIO (the file on the cooler keeps its own
+// name); an empty name goes back to the file name.
+let renaming = null;
+function startRename(m, box) {
+  renaming = m.fileName;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'rename-in';
+  input.maxLength = 60;
+  input.spellcheck = false;
+  input.value = mediaName(m.fileName);
+  input.placeholder = prettyName(m.fileName);
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    renaming = null;
+    const names = { ...(s.mediaNames || {}) };
+    const v = input.value.replace(/\s+/g, ' ').trim();
+    if (keep && v !== mediaName(m.fileName)) {
+      if (!v || v === prettyName(m.fileName)) delete names[m.fileName];
+      else names[m.fileName] = v;
+      save('mediaNames', { mediaNames: names });
+    } else {
+      lastMediaKey = '';
+      renderMedia();
+    }
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') finish(true);
+    else if (e.key === 'Escape') finish(false);
+  };
+  input.onblur = () => finish(true);
+  input.onclick = (e) => e.stopPropagation();
+  box.replaceChildren(input);
+  box.classList.add('editing');
+  input.focus();
+  input.select();
+}
+
 function emptyHint(text) {
   const p = document.createElement('p');
   p.className = 'hint';
@@ -595,7 +646,7 @@ function renderSlot(side) {
   const m = media.find((x) => x.fileName === file);
   const still = m && stillEl(m);
   if (still) slot.replaceChildren(still);
-  else slot.textContent = file ? prettyName(file) : 'Empty';
+  else slot.textContent = file ? mediaName(file) : 'Empty';
 }
 
 // Rebuild the grids only when something they show has changed.
@@ -603,9 +654,9 @@ let lastMediaKey = '';
 function renderMedia() {
   const key = JSON.stringify([
     media.map((m) => [m.fileName, m.thumb, m.preview, m.readOnly]),
-    s.layout, s.media, s.splitLeft, s.splitRight, activeSide, $('conn').dataset.state === 'connected'
+    s.layout, s.media, s.splitLeft, s.splitRight, activeSide, $('conn').dataset.state === 'connected', s.mediaNames
   ]);
-  if (key === lastMediaKey) return;
+  if (key === lastMediaKey || renaming) return;
   lastMediaKey = key;
   drawMedia();
 }
@@ -1588,7 +1639,7 @@ for (const [id, key] of [['alertCpu', 'cpu'], ['alertGpu', 'gpu']]) {
 
 function profileSummary(p) {
   const d = p.data || {};
-  const video = d.layout === 'dual' ? 'Split screen' : d.media ? prettyName(d.media) : 'No video';
+  const video = d.layout === 'dual' ? 'Split screen' : d.media ? mediaName(d.media) : 'No video';
   const stats = Overlay.visibleItems(d.overlay, Overlay.style(d.overlayStyle)).length;
   const fan = d.fan?.mode === 'Fixed Mode' ? `Fan fixed at ${d.fan.fixedMode}%` : 'Fan curve';
   return [video, `${d.brightness ?? s.brightness}% brightness`, `${stats} overlay stats`, fan].join(' · ');

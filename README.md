@@ -13,7 +13,7 @@ software is needed or included.
 - **Live dashboard:** CPU and GPU temperature, load, clock and power, with a 60-second graph.
 - **Pump screen:**
   - On/off, brightness and the standby animation.
-  - Full-screen video, or split screen with a separate image, GIF or video on each side.
+  - Full-screen video, or split screen with a separate image, GIF or video on each side. Click a video's name to give it your own name.
   - Uploading converts your files to the cooler's format. Delete files stored on the cooler.
   - Your own boot and standby videos, an idle video while you're away, and turning the video upside down.
 - **Stats overlay:** up to 8 items, including temperatures, usage, clocks, power, RAM, network speed, disk,
