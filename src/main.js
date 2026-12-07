@@ -86,7 +86,12 @@ const DEFAULTS = {
   brightness: 70,
   standby: true, // show the standby animation while the PC sleeps
   media: '', // device file name, e.g. 2026-11-11_22-40-37-836.mp4.h264_2240x1080
-  layout: 'single', // 'single' (one full-screen file) or 'dual' (split screen)
+  layout: 'single', // 'single' (one full-screen file), 'dual' (split screen) or 'kaleido' (the full-screen file mirrored)
+  kaleidoSource: 'left', // kaleidoscope: mirror the left or right half of the video
+  // Clock and Date items: 12/24 hours, seconds, date style (overlay.js CLOCK_DEFAULTS).
+  clockFormat: { hours: 'auto', seconds: false, date: 'short' },
+  // Smart 1-4 items: { when, a, b } (show a while `when` is true, else b).
+  smartItems: Array.from({ length: Overlay.SMART_COUNT }, () => ({ ...Overlay.SMART_DEFAULT })),
   splitLeft: '', // device file names, e.g. 2026-11-09_23-20-37-282.png.h264_1120x1080
   splitRight: '',
   poweronMedia: 'default_poweron.mp4.h264_2240x1080',
@@ -195,7 +200,10 @@ function loadSettings(from) {
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
-  if (!['single', 'dual'].includes(settings.layout)) settings.layout = 'single';
+  if (!['single', 'dual', 'kaleido'].includes(settings.layout)) settings.layout = 'single';
+  if (!['left', 'right'].includes(settings.kaleidoSource)) settings.kaleidoSource = 'left';
+  settings.clockFormat = Overlay.clockOptions(saved.clockFormat);
+  settings.smartItems = DEFAULTS.smartItems.map((d, i) => ({ ...d, ...(Array.isArray(saved.smartItems) && saved.smartItems[i] && typeof saved.smartItems[i] === 'object' ? saved.smartItems[i] : {}) }));
   settings.overlayPages = Overlay.pagesOptions(settings.overlayPages);
   settings.mediaNames = settings.mediaNames && typeof settings.mediaNames === 'object' && !Array.isArray(settings.mediaNames) ? settings.mediaNames : {};
   settings.sensorItems = DEFAULTS.sensorItems.map((d, i) => ({ ...d, ...(Array.isArray(saved.sensorItems) && saved.sensorItems[i] && typeof saved.sensorItems[i] === 'object' ? saved.sensorItems[i] : {}) }));
@@ -276,10 +284,13 @@ function userConfig() {
     poweronConfig: { mediaFile: settings.poweronMedia || DEFAULT_POWERON },
     standbyConfig: { enable: settings.standby, mediaFile: settings.standbyMedia || DEFAULT_STANDBY },
     workConfig: {
-      mediaMode: settings.layout === 'dual' && !idle ? 'MediaMode_Dual' : 'MediaMode_Single',
+      mediaMode: idle ? 'MediaMode_Single' : settings.layout === 'dual' ? 'MediaMode_Dual' : settings.layout === 'kaleido' ? 'MediaMode_Kaleidoscope' : 'MediaMode_Single',
       singleModeMediaFile: idle || settings.media,
       dualModeLeftMediaFile: settings.splitLeft,
       dualModeRightMediaFile: settings.splitRight,
+      // Kaleidoscope works with full-screen videos only (tested: half-size files show nothing).
+      kaleidoscopeMediaFile: settings.media,
+      kaleidoscopeSource: settings.kaleidoSource === 'right' ? 'KaleidoscopeSource_Right' : 'KaleidoscopeSource_Left',
       loopMode: 'LoopMode_Single'
     },
     displayConfig: {
@@ -294,7 +305,7 @@ function userConfig() {
 
 // ---------- stats overlay (layout and items live in overlay.js, shared with the preview) ----------
 
-const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners(), summary: summaryShown() });
+const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners(), summary: summaryShown(), clock: settings.clockFormat, smart: settings.smartItems });
 
 // Big warnings drawn over everything: a stopped pump, a muted microphone.
 function banners() {
@@ -731,7 +742,8 @@ const customSensors = () =>
 const watchSensors = () => sensors?.watch?.(settings.sensorItems.map((it) => it.id).filter(Boolean));
 
 // Programs/devices the overlay needs right now (any page).
-const overlayUses = (...names) => Overlay.allPages(settings).some((page) => page.some((n) => names.includes(n)));
+// Smart items count as both of their stats.
+const overlayUses = (...names) => Overlay.allPages(settings).some((page) => names.some((n) => Overlay.usedNames(page, settings.smartItems).has(n)));
 
 // ---------- FPS counter and battery levels (fps.js) ----------
 // Only run while an overlay page shows them (or the window asks for the device list).
@@ -772,7 +784,8 @@ function updateHelpers() {
   }
   if ((settings.mic.banner || overlayUses('Microphone')) && !quitting) startMic();
   else stopMic();
-  const wantGame = (overlayUses('Game Time') || settings.gameSummary.enabled) && !quitting;
+  const smartGame = Overlay.allPages(settings).some((page) => Overlay.SMART_NAMES.some((n, k) => page.includes(n) && settings.smartItems[k]?.when === 'game'));
+  const wantGame = (overlayUses('Game Time') || settings.gameSummary.enabled || smartGame) && !quitting;
   if (wantGame && !gameTimer) {
     checkGame();
     gameTimer = setInterval(checkGame, 4000);
@@ -1467,7 +1480,7 @@ async function addMedia(target = 'full', edit = null) {
     await wait;
     if (target === 'left') Object.assign(settings, { splitLeft: out.deviceName, layout: 'dual' });
     else if (target === 'right') Object.assign(settings, { splitRight: out.deviceName, layout: 'dual' });
-    else Object.assign(settings, { media: out.deviceName, layout: 'single' });
+    else Object.assign(settings, { media: out.deviceName, layout: settings.layout === 'kaleido' ? 'kaleido' : 'single' });
     saveSettings();
     log('added', target, out.deviceName);
     appliers.screen();
@@ -1848,7 +1861,7 @@ const actions = {
   show: (fileName) => {
     const m = deviceMedia.find((x) => x.fileName === fileName && !x.half);
     if (!m) throw new Error('That video is no longer on the cooler.');
-    return changeSettings('screen', { media: m.fileName, layout: 'single' }, { notify: true });
+    return changeSettings('screen', { media: m.fileName, layout: settings.layout === 'kaleido' ? 'kaleido' : 'single' }, { notify: true });
   }
 };
 

@@ -153,6 +153,7 @@
           <div class="seg" id="layout">
             <button data-v="single">Full screen</button>
             <button data-v="dual">Split screen</button>
+            <button data-v="kaleido">Kaleidoscope</button>
           </div>
         </div>
 
@@ -162,6 +163,14 @@
         </div>
 
         <div id="fullBlock">
+          <div class="kaleido-row" id="kaleidoRow" hidden>
+            <span class="color-label">Mirror the</span>
+            <div class="seg" id="kaleidoSource">
+              <button data-v="left">Left half</button>
+              <button data-v="right">Right half</button>
+            </div>
+            <span class="hint inline">of the video you pick below into a kaleidoscope. Works with full-screen videos.</span>
+          </div>
           <div class="row-head sub">
             <p class="hint">Videos stored on your cooler. Click one to play it, or click its name to rename it. New videos are cropped to fill the screen.</p>
             <button class="ghost" id="addVideo">+ Add video</button>
@@ -188,6 +197,15 @@
         <div class="overlay-editor">
           <div class="overlay-main">
             <div class="overlay-preview" id="overlayPreview"></div>
+            <div class="sel-bar" id="selBar" hidden>
+              <span class="sensor-tag" id="selName">Stat</span>
+              <span class="color-label">Colour</span>
+              <label class="mini-swatch" title="This stat's colour"><input type="color" id="selColor" /></label>
+              <span class="color-label">Size <output id="selSizeVal">100%</output></span>
+              <input type="range" id="selSize" min="50" max="250" step="5" value="100" />
+              <button class="ghost small" id="selReset">Reset</button>
+              <span class="hint inline">Arrow keys move it · Shift ×10 · Esc</span>
+            </div>
             <div class="color-row">
               <span class="color-label">Text color</span>
               <div class="swatches" id="swatches"></div>
@@ -234,6 +252,17 @@
               <div class="style-cell">
                 <label class="check"><input type="checkbox" id="ovTitles" /><span>Show labels</span></label>
               </div>
+              <div class="style-cell" id="clockCell" hidden>
+                <span class="color-label">Clock</span>
+                <select id="clkHours" aria-label="Hours">
+                  <option value="auto">Windows setting</option>
+                  <option value="12">12-hour</option>
+                  <option value="24">24-hour</option>
+                </select>
+                <label class="check"><input type="checkbox" id="clkSeconds" /><span>Seconds</span></label>
+                <span class="color-label">Date</span>
+                <select id="clkDate" aria-label="Date style"></select>
+              </div>
               <div class="style-cell">
                 <span class="color-label">Text effect</span>
                 <div class="seg" id="ovEffect">
@@ -274,6 +303,14 @@
                 <button class="ghost small" id="sensorRefresh">Refresh list</button>
               </div>
               <div class="sensor-grid" id="sensorCells"></div>
+            </div>
+
+            <div class="np-card sensor-card" id="smartCard" hidden>
+              <div class="sensor-head">
+                <span class="color-label">Smart stats</span>
+                <span class="hint inline">Each one shows a stat while something is true, and another stat the rest of the time.</span>
+              </div>
+              <div class="smart-list" id="smartCells"></div>
             </div>
 
             <div class="np-card mic-card">

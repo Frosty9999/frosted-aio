@@ -691,7 +691,7 @@ let lastMediaKey = '';
 function renderMedia() {
   const key = JSON.stringify([
     media.map((m) => [m.fileName, m.thumb, m.preview, m.readOnly]),
-    s.layout, s.media, s.splitLeft, s.splitRight, activeSide, $('conn').dataset.state === 'connected', s.mediaNames
+    s.layout, s.kaleidoSource, s.media, s.splitLeft, s.splitRight, activeSide, $('conn').dataset.state === 'connected', s.mediaNames
   ]);
   if (key === lastMediaKey || renaming) return;
   lastMediaKey = key;
@@ -702,6 +702,8 @@ function drawMedia() {
   const dual = s.layout === 'dual';
   $('fullBlock').hidden = dual;
   $('splitBlock').hidden = !dual;
+  $('kaleidoRow').hidden = s.layout !== 'kaleido';
+  seg($('kaleidoSource'), s.kaleidoSource || 'left', (v) => save('screen', { kaleidoSource: v }));
 
   const full = media.filter((m) => !m.half);
   $('media').replaceChildren(
@@ -748,7 +750,7 @@ const PRESET_HINTS = {
   left: 'Up to 4 stats in the left column. Fill any slot you like; empty ones stay blank.',
   right: 'Up to 4 stats in the right column. Fill any slot you like; empty ones stay blank.',
   row: 'Up to 4 stats across the bottom, left to right.',
-  free: 'Drag the stats on the preview to put them anywhere. They snap to a small grid and line up left, centre or right depending on where you drop them.'
+  free: 'Drag the stats on the preview to put them anywhere; guides appear when one lines up with another (hold Alt to move freely). Click a stat to give it its own colour and size, and nudge it with the arrow keys.'
 };
 
 // Stat pages: page 0 is s.overlay, the rest are s.overlayPages.pages. editPage is the one being edited.
@@ -761,7 +763,8 @@ function savePage(i, items) {
   const pages = p.pages.map((x, k) => (k === i - 1 ? items : x));
   return save('overlay', { overlayPages: { ...p, pages } });
 }
-const usedAnywhere = (...names) => Overlay.allPages(s).some((pg) => pg.some((n) => names.includes(n)));
+// Smart items count as both of their stats.
+const usedAnywhere = (...names) => Overlay.allPages(s).some((pg) => names.some((n) => Overlay.usedNames(pg, s.smartItems).has(n)));
 
 function renderPages() {
   const p = pagesOpt();
@@ -934,6 +937,68 @@ function renderSensorCells() {
   $('sensorCells').replaceChildren(...rows);
 }
 $('sensorRefresh').onclick = () => loadSensorList();
+
+// Clock and Date formats.
+function renderClockCell() {
+  const used = usedAnywhere('Clock', 'Date');
+  $('clockCell').hidden = !used;
+  if (!used) return;
+  const o = Overlay.clockOptions(s.clockFormat);
+  const now = new Date();
+  const styles = ['short', 'dayfirst', 'mdy', 'dmy', 'iso'];
+  if ($('clkDate').options.length !== styles.length) $('clkDate').replaceChildren(...styles.map((v) => opt(v, Overlay.fmtDate(now, { date: v }, false))));
+  $('clkHours').value = o.hours;
+  $('clkSeconds').checked = o.seconds;
+  $('clkDate').value = o.date;
+}
+const saveClock = (patch) => save('overlay', { clockFormat: { ...Overlay.clockOptions(s.clockFormat), ...patch } });
+$('clkHours').onchange = (e) => saveClock({ hours: e.target.value });
+$('clkSeconds').onchange = (e) => saveClock({ seconds: e.target.checked });
+$('clkDate').onchange = (e) => saveClock({ date: e.target.value });
+
+// Smart 1-4: "Show A while <condition>, otherwise B".
+function renderSmartCells() {
+  const used = Overlay.SMART_NAMES.map((n, i) => i).filter((i) => Overlay.allPages(s).some((pg) => pg.includes(Overlay.SMART_NAMES[i])));
+  $('smartCard').hidden = !used.length;
+  if (!used.length) return;
+  const focused = document.activeElement;
+  if (focused && $('smartCells').contains(focused) && focused.tagName === 'SELECT') return;
+  const statSelect = (value, label, onPick) => {
+    const sel = document.createElement('select');
+    sel.setAttribute('aria-label', label);
+    for (const [group, names] of Overlay.ITEM_GROUPS) {
+      const list = names.filter((n) => Overlay.ITEMS[n] && !Overlay.SMART_NAMES.includes(n));
+      if (!list.length) continue;
+      const g = document.createElement('optgroup');
+      g.label = group;
+      g.append(...list.map((n) => opt(n, Overlay.ITEMS[n].short)));
+      sel.append(g);
+    }
+    sel.value = value;
+    sel.onchange = () => onPick(sel.value);
+    return sel;
+  };
+  const text = (t) => Object.assign(document.createElement('span'), { className: 'hint inline', textContent: t });
+  const saveSmart = (i, patch) => {
+    const items = Array.from({ length: Overlay.SMART_COUNT }, (_, k) => ({ ...Overlay.SMART_DEFAULT, ...(s.smartItems?.[k] || {}) }));
+    items[i] = { ...items[i], ...patch };
+    save('overlay', { smartItems: items });
+  };
+  $('smartCells').replaceChildren(...used.map((i) => {
+    const sm = { ...Overlay.SMART_DEFAULT, ...(s.smartItems?.[i] || {}) };
+    const row = document.createElement('div');
+    row.className = 'smart-row';
+    const tag = Object.assign(document.createElement('span'), { className: 'sensor-tag', textContent: `Smart ${i + 1}` });
+    const when = document.createElement('select');
+    when.setAttribute('aria-label', `Smart ${i + 1}: when`);
+    when.append(...Object.entries(Overlay.SMART_WHEN).map(([k, w]) => opt(k, w.name)));
+    when.value = sm.when;
+    when.onchange = () => saveSmart(i, { when: when.value });
+    row.append(tag, text('Show'), statSelect(sm.a, `Smart ${i + 1}: show`, (v) => saveSmart(i, { a: v })), text('while'), when,
+      text('otherwise'), statSelect(sm.b, `Smart ${i + 1}: otherwise`, (v) => saveSmart(i, { b: v })));
+    return row;
+  }));
+}
 
 // Streaming: platform, channel and (YouTube only) the user's own API key.
 function renderStream() {
@@ -1149,6 +1214,9 @@ function renderOverlay() {
   else renderBattery();
   $('fpsCell').hidden = !usedAnywhere('FPS', 'Frame Time');
   renderSensorCells();
+  renderSmartCells();
+  renderClockCell();
+  renderSelBar(st);
   renderStream();
   renderMic();
   renderTempColors();
@@ -1344,6 +1412,7 @@ document.querySelectorAll('[data-media]').forEach((b) => (b.onclick = () => api.
 
 // Draws exactly the label groups the cooler gets (Overlay.groups), scaled from 2240x1080 to the preview.
 let previewDrag = null; // a stat being dragged on the preview (Free layout)
+let selSlot = null; // the stat picked on the preview (Free layout): its own colour/size, arrow keys move it
 function renderOverlayPreview(color = s.textColor) {
   if (previewDrag) return; // don't redraw under the pointer
   const box = $('overlayPreview');
@@ -1355,7 +1424,7 @@ function renderOverlayPreview(color = s.textColor) {
   const shownSettings = { ...Overlay.withPage({ ...s, overlayPages: { ...pagesOpt(), enabled: true } }, editPage), textColor: color };
   if (lastStats?.alerts?.length && s.alerts?.redText) shownSettings.tempColors = { enabled: false };
   const battery = lastStats ? lastStats.battery : { name: 'Xbox Wireless Controller', level: 64 };
-  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [], summary: lastStats?.summary || null });
+  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [], summary: lastStats?.summary || null, clock: s.clockFormat, smart: s.smartItems });
   const free = st.preset === 'free' && !lastStats?.summary;
   box.classList.toggle('free', free);
   const pct = (px, total) => `${(px / total) * 100}%`;
@@ -1374,6 +1443,7 @@ function renderOverlayPreview(color = s.textColor) {
       if (free && ((base >= 100 && base <= 103) || (base >= 200 && base <= 203))) {
         d.dataset.slot = base < 200 ? base - 100 : base - 200 + 4;
         if (g.groupId < 1000) d.classList.add('ov-drag');
+        if (g.groupId < 1000 && Number(d.dataset.slot) === selSlot) d.classList.add('selected');
       }
       const byLine = (line) => g.labels.filter((l) => (l.line ?? 0) === line);
       for (const l of byLine(1)) {
@@ -1420,7 +1490,25 @@ const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice
     e.preventDefault();
     const slotIdx = Number(el.dataset.slot);
     const moving = [...box.querySelectorAll(`[data-slot="${slotIdx}"]`)];
-    previewDrag = { el, slotIdx, moving, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 };
+    // Edges to line up with: the other stats and the middle of the screen (preview pixels, box-relative).
+    const r = box.getBoundingClientRect();
+    const textBox = (g) => {
+      let L = Infinity, R = -Infinity, T = Infinity, B = -Infinity;
+      for (const t of g.querySelectorAll('span')) {
+        const b = t.getBoundingClientRect();
+        if (!b.width) continue;
+        L = Math.min(L, b.left - r.left);
+        R = Math.max(R, b.right - r.left);
+        T = Math.min(T, b.top - r.top);
+        B = Math.max(B, b.bottom - r.top);
+      }
+      return Number.isFinite(L) ? { L, R, M: (L + R) / 2, T, B, C: (T + B) / 2 } : null;
+    };
+    const me = textBox(el);
+    const others = [...box.querySelectorAll('.ov-drag')].filter((g) => g !== el).map(textBox).filter(Boolean);
+    const xs = [r.width / 2, ...others.flatMap((o) => [o.L, o.R, o.M])];
+    const ys = [r.height / 2, ...others.flatMap((o) => [o.T, o.B, o.C])];
+    previewDrag = { el, slotIdx, moving, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0, me, xs, ys, snapX: false, snapY: false };
     el.setPointerCapture(e.pointerId);
     el.classList.add('dragging');
   });
@@ -1429,6 +1517,29 @@ const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice
     if (!d) return;
     d.dx = e.clientX - d.x0;
     d.dy = e.clientY - d.y0;
+    // Snap guides: within 6 px of another stat's edge/middle (or the screen's middle), line up exactly.
+    // Hold Alt to move freely.
+    const NEAR = 6;
+    const best = (mine, targets) => {
+      let hit = null;
+      for (const m of mine) for (const t of targets) if (Math.abs(t - m) <= NEAR && (!hit || Math.abs(t - m) < Math.abs(hit.d))) hit = { d: t - m, at: t };
+      return hit;
+    };
+    const guides = [];
+    d.snapX = d.snapY = false;
+    if (d.me && !e.altKey) {
+      const hx = best([d.me.L + d.dx, d.me.R + d.dx, d.me.M + d.dx], d.xs);
+      if (hx) (d.dx += hx.d), (d.snapX = true), guides.push(['v', hx.at]);
+      const hy = best([d.me.T + d.dy, d.me.B + d.dy, d.me.C + d.dy], d.ys);
+      if (hy) (d.dy += hy.d), (d.snapY = true), guides.push(['h', hy.at]);
+    }
+    box.querySelectorAll('.ov-guide').forEach((g) => g.remove());
+    for (const [dir, at] of guides) {
+      const g = document.createElement('div');
+      g.className = `ov-guide ${dir}`;
+      g.style[dir === 'v' ? 'left' : 'top'] = `${at}px`;
+      box.append(g);
+    }
     for (const m of d.moving) m.style.transform = `translate(${d.dx}px, ${d.dy}px)`;
   });
   const drop = () => {
@@ -1448,22 +1559,97 @@ const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice
       top = Math.min(top, b.top);
     }
     previewDrag = null;
-    if (!Number.isFinite(left) || (Math.abs(d.dx) < 2 && Math.abs(d.dy) < 2)) return renderOverlayPreview();
+    box.querySelectorAll('.ov-guide').forEach((g) => g.remove());
+    if (!Number.isFinite(left) || (Math.abs(d.dx) < 2 && Math.abs(d.dy) < 2)) {
+      // A click: pick this stat (its own colour and size; arrow keys move it).
+      selSlot = d.slotIdx;
+      renderSelBar(Overlay.style(s.overlayStyle));
+      return renderOverlayPreview();
+    }
+    selSlot = d.slotIdx;
     const L = (left - r.left) * sx;
     const R = (right - r.left) * sx;
     const mid = (L + R) / 2;
     const align = mid < Overlay.W / 3 ? 'Left' : mid > (Overlay.W * 2) / 3 ? 'Right' : 'Center';
-    const snap = (v) => Math.round(v / GRID) * GRID;
-    const x = snap(align === 'Left' ? L : align === 'Right' ? R : mid);
+    // Lined up with a guide: keep it exact; otherwise snap to the grid.
+    const snapX = (v) => (d.snapX ? Math.round(v) : Math.round(v / GRID) * GRID);
+    const snapY = (v) => (d.snapY ? Math.round(v) : Math.round(v / GRID) * GRID);
+    const x = snapX(align === 'Left' ? L : align === 'Right' ? R : mid);
     const st = Overlay.style(s.overlayStyle);
-    const y = snap(Overlay.anchorOf(d.slotIdx, st).y + d.dy * sy);
+    const y = snapY(Overlay.anchorOf(d.slotIdx, st).y + d.dy * sy);
     const positions = st.positions.map((p, i) => p || Overlay.anchorOf(i, st));
     positions[d.slotIdx] = { x: Math.max(0, Math.min(Overlay.W, x)), y: Math.max(0, Math.min(Overlay.H - 60, y)), align };
     save('overlay', { overlayStyle: { ...st, positions } });
   };
   box.addEventListener('pointerup', drop);
   box.addEventListener('pointercancel', drop);
+  // Arrow keys move the picked stat (1 px, Shift 10 px); Esc lets go of it.
+  let nudgeTimer = null;
+  document.addEventListener('keydown', (e) => {
+    if (selSlot === null || Overlay.style(s.overlayStyle).preset !== 'free') return;
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) && document.activeElement.type !== 'range' && document.activeElement.type !== 'color') return;
+    if (!$('view-screen').classList.contains('active') || !$('cropBack').hidden) return;
+    if (e.key === 'Escape') {
+      selSlot = null;
+      renderSelBar(Overlay.style(s.overlayStyle));
+      return renderOverlayPreview();
+    }
+    const step = e.shiftKey ? 10 : 1;
+    const move = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+    if (!move) return;
+    e.preventDefault();
+    const st = Overlay.style(s.overlayStyle);
+    const positions = st.positions.map((p, i) => p || Overlay.anchorOf(i, st));
+    const p = positions[selSlot];
+    positions[selSlot] = { ...p, x: Math.max(0, Math.min(Overlay.W, p.x + move[0])), y: Math.max(0, Math.min(Overlay.H - 60, p.y + move[1])) };
+    // Show it at once; save (and send to the cooler) when the keys stop.
+    s = { ...s, overlayStyle: { ...st, positions } };
+    renderOverlayPreview();
+    clearTimeout(nudgeTimer);
+    nudgeTimer = setTimeout(() => save('overlay', { overlayStyle: Overlay.style(s.overlayStyle) }), 350);
+  });
 })();
+
+// The picked stat's own colour and size (Free layout).
+function renderSelBar(st) {
+  const items = Overlay.slots(pageItems(editPage), 8);
+  if (st.preset !== 'free' || selSlot === null || !items[selSlot]) {
+    $('selBar').hidden = true;
+    if (st.preset !== 'free') selSlot = null;
+    return;
+  }
+  const own = st.slotStyle[selSlot] || {};
+  $('selBar').hidden = false;
+  $('selName').textContent = `${selSlot + 1} · ${Overlay.ITEMS[items[selSlot]].short}`;
+  if (document.activeElement !== $('selColor')) $('selColor').value = own.color || normalizeHex(s.textColor) || '#dcdcdc';
+  $('selColor').parentElement.style.background = $('selColor').value;
+  if (document.activeElement !== $('selSize')) $('selSize').value = String(own.size || 100);
+  $('selSizeVal').textContent = `${own.size || 100}%`;
+  $('selReset').disabled = !own.color && !own.size;
+}
+function saveSlotStyle(patch) {
+  const st = Overlay.style(s.overlayStyle);
+  const slotStyle = st.slotStyle.map((x) => (x ? { ...x } : null));
+  slotStyle[selSlot] = patch === null ? null : { ...(slotStyle[selSlot] || {}), ...patch };
+  return save('overlay', { overlayStyle: { ...st, slotStyle } });
+}
+{
+  let tc;
+  let ts;
+  $('selColor').oninput = (e) => {
+    e.target.parentElement.style.background = e.target.value;
+    clearTimeout(tc);
+    const color = e.target.value;
+    tc = setTimeout(() => saveSlotStyle({ color }), 150);
+  };
+  $('selSize').oninput = (e) => {
+    $('selSizeVal').textContent = `${e.target.value}%`;
+    clearTimeout(ts);
+    const size = Number(e.target.value);
+    ts = setTimeout(() => saveSlotStyle({ size: size === 100 ? null : size }), 200);
+  };
+  $('selReset').onclick = () => saveSlotStyle(null);
+}
 
 // '#abc' or 'abc' or '#aabbcc' -> '#aabbcc'; anything else -> null
 function normalizeHex(v) {
@@ -1938,7 +2124,7 @@ for (const [id, key] of [['alertCpu', 'cpu'], ['alertGpu', 'gpu']]) {
 
 function profileSummary(p) {
   const d = p.data || {};
-  const video = d.layout === 'dual' ? 'Split screen' : d.media ? mediaName(d.media) : 'No video';
+  const video = d.layout === 'dual' ? 'Split screen' : d.media ? (d.layout === 'kaleido' ? 'Kaleidoscope: ' : '') + mediaName(d.media) : 'No video';
   const stats = Overlay.visibleItems(d.overlay, Overlay.style(d.overlayStyle)).length;
   const fan = d.fan?.mode === 'Fixed Mode' ? `Fan fixed at ${d.fan.fixedMode}%` : 'Fan curve';
   return [video, `${d.brightness ?? s.brightness}% brightness`, `${stats} overlay stats`, fan].join(' · ');

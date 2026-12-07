@@ -54,6 +54,34 @@
   }
 
   const SENSOR_COUNT = 8;
+  const SMART_COUNT = 4;
+  const SMART_NAMES = Array.from({ length: SMART_COUNT }, (_, i) => `Smart ${i + 1}`);
+  const SMART_WHEN = {
+    game: { name: 'a game is running', test: (s) => !!(s.game || s.fps) },
+    music: { name: 'music is playing', test: (_s, c) => !!c.nowPlaying?.playing },
+    gpu: { name: 'the GPU is busy', test: (s) => (Number(s.gpu?.load) || 0) >= 30 },
+    cpuHot: { name: 'the CPU is hot (70°+)', test: (s) => (Number(s.cpu?.temperature) || 0) >= 70 }
+  };
+  const SMART_DEFAULT = { when: 'game', a: 'FPS', b: 'Clock' };
+  /** The stat a Smart item shows right now. */
+  function smartPick(sm, s, c) {
+    const w = SMART_WHEN[sm.when] || SMART_WHEN.game;
+    return w.test(s || {}, c || {}) ? sm.a : sm.b;
+  }
+  /** Every stat a page list really uses (Smart items count as both of their stats). */
+  function usedNames(list, smart) {
+    const out = new Set();
+    for (const n of list || []) {
+      out.add(n);
+      const k = SMART_NAMES.indexOf(n);
+      if (k >= 0) {
+        const sm = { ...SMART_DEFAULT, ...((smart || [])[k] || {}) };
+        out.add(sm.a);
+        out.add(sm.b);
+      }
+    }
+    return out;
+  }
   const SENSOR_NAMES = Array.from({ length: SENSOR_COUNT }, (_, i) => `Sensor ${i + 1}`);
   const PRESETS = {
     columns: { name: 'Two columns', max: 8, slotted: true },
@@ -70,6 +98,33 @@
     if (b >= 1024 * 1024) return { value: (b / 1024 / 1024).toFixed(b >= 10 * 1024 * 1024 ? 0 : 1), unit: 'MB/s' };
     return { value: String(Math.round(b / 1024)), unit: 'KB/s' };
   };
+  // ---------- clock and date formats (settings.clockFormat) ----------
+  // hours: 'auto' (Windows' setting) | '12' | '24'; seconds: bool;
+  // date: 'short' (Dec 6) | 'dayfirst' (6 Dec) | 'mdy' (12/06) | 'dmy' (06/12) | 'iso' (2026-12-06)
+  const CLOCK_DEFAULTS = { hours: 'auto', seconds: false, date: 'short' };
+  const clockOptions = (o) => ({ ...CLOCK_DEFAULTS, ...(o || {}) });
+  function fmtTime(d, o) {
+    o = clockOptions(o);
+    const opt = { hour: '2-digit', minute: '2-digit' };
+    if (o.seconds) opt.second = '2-digit';
+    if (o.hours === '12') opt.hour12 = true;
+    if (o.hours === '24') opt.hourCycle = 'h23';
+    return d.toLocaleTimeString([], opt);
+  }
+  function fmtDate(d, o, withYear) {
+    o = clockOptions(o);
+    const p = (n) => String(n).padStart(2, '0');
+    const M = p(d.getMonth() + 1);
+    const D = p(d.getDate());
+    switch (o.date) {
+      case 'dayfirst': return `${d.getDate()} ${d.toLocaleDateString('en-GB', { month: 'short' })}${withYear ? ` ${d.getFullYear()}` : ''}`;
+      case 'mdy': return withYear ? `${M}/${D}/${d.getFullYear()}` : `${M}/${D}`;
+      case 'dmy': return withYear ? `${D}/${M}/${d.getFullYear()}` : `${D}/${M}`;
+      case 'iso': return withYear ? `${d.getFullYear()}-${M}-${D}` : `${M}-${D}`;
+      default: return withYear ? d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+  }
+
   const temp = (c, ctx) => (ctx.unit === 'Fahrenheit' ? Math.floor(c * 1.8 + 32) : Math.round(c));
   const tempUnit = (ctx) => (ctx.unit === 'Fahrenheit' ? '°F' : '°C');
 
@@ -97,7 +152,7 @@
       title: 'date',
       get: (_s, c) => {
         const d = c.now || new Date();
-        return { title: d.toLocaleDateString(), value: d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), unit: '' };
+        return { title: fmtDate(d, c.clock, true), value: fmtTime(d, c.clock), unit: '' };
       }
     },
     Date: {
@@ -105,7 +160,7 @@
       title: 'weekday',
       get: (_s, c) => {
         const d = c.now || new Date();
-        return { title: d.toLocaleDateString([], { weekday: 'long' }), value: d.toLocaleDateString([], { month: 'short', day: 'numeric' }), unit: '' };
+        return { title: d.toLocaleDateString([], { weekday: 'long' }), value: fmtDate(d, c.clock, false), unit: '' };
       }
     },
     'Custom Text': { short: 'Custom text', title: '', get: (_s, c) => ({ value: (c.customText || '').slice(0, 24) || ' ', unit: '' }) },
@@ -158,6 +213,22 @@
       }
     };
   }
+  // Smart 1-4: shows one stat while something is true (a game runs, music plays, the GPU is busy), else
+  // another. settings.smartItems[i] = { when, a, b } comes in as ctx.smart.
+  for (let i = 0; i < SMART_COUNT; i++) {
+    ITEMS[`Smart ${i + 1}`] = {
+      short: `Smart ${i + 1}`,
+      title: 'Smart',
+      get: (s, c) => {
+        const sm = c.smart?.[i] || {};
+        const name = smartPick(sm, s, c);
+        const it = name && ITEMS[name];
+        if (!it || SMART_NAMES.includes(name)) return { title: `Smart ${i + 1}`, value: '--', unit: '' };
+        const v = it.get(s, c);
+        return { title: v.title ?? it.title, value: String(v.value), unit: v.unit || '' };
+      }
+    };
+  }
   // Streaming (main.js fills stats.stream from stream.js).
   const count = (n) => {
     if (n === null || n === undefined || !Number.isFinite(n)) return '--';
@@ -194,24 +265,34 @@
     ['Network and streaming', ['Network Down', 'Network Up', 'Viewers', 'Followers']],
     ['Time', ['Clock', 'Date', 'Uptime']],
     ['Other', ['Custom Text', 'Battery', 'Microphone']],
-    ['Any sensor', SENSOR_NAMES]
+    ['Any sensor', SENSOR_NAMES],
+    ['Smart (switches between two)', SMART_NAMES]
   ];
 
   // Items whose title can change while showing (sent with the per-second text).
-  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time', 'Viewers', 'Followers'];
+  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time', 'Viewers', 'Followers', ...SMART_NAMES];
   const TEMP_ITEMS = { 'CPU Temperature': 'cpu', 'GPU Temperature': 'gpu' };
   const ITEM_ORDER = Object.keys(ITEMS);
 
   const style = (st = {}) => ({
     font: FONTS[st.font] ? st.font : 'roboto-regular',
     size: Math.max(60, Math.min(140, Number(st.size) || 100)),
+    // (each Free-layout stat can scale this again with its own size)
     preset: PRESETS[st.preset] ? st.preset : 'columns',
     titles: st.titles !== false,
     // Text effect for readability over bright videos: a dark drop shadow, or a dark box behind the text.
     effect: EFFECTS.includes(st.effect) ? st.effect : 'none',
     // Free layout: per slot { x, y, align } (x is the left edge, centre or right edge, by align), or null.
-    positions: Array.from({ length: 8 }, (_, i) => cleanPos((st.positions || [])[i]))
+    positions: Array.from({ length: 8 }, (_, i) => cleanPos((st.positions || [])[i])),
+    // Free layout: per slot { color: '#rrggbb' | null, size: 50-250 (% of the overall size) | null }.
+    slotStyle: Array.from({ length: 8 }, (_, i) => cleanSlotStyle((st.slotStyle || [])[i]))
   });
+  function cleanSlotStyle(o) {
+    if (!o || typeof o !== 'object') return null;
+    const color = /^#[0-9a-f]{6}$/i.test(o.color || '') ? o.color.toLowerCase() : null;
+    const size = Number.isFinite(Number(o.size)) && o.size ? Math.max(50, Math.min(250, Math.round(Number(o.size)))) : null;
+    return color || size ? { color, size } : null;
+  }
   function cleanPos(p) {
     if (!p || typeof p !== 'object' || !Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.y))) return null;
     return { x: Math.max(0, Math.min(W, Math.round(Number(p.x)))), y: Math.max(0, Math.min(H - 40, Math.round(Number(p.y)))), align: ['Left', 'Center', 'Right'].includes(p.align) ? p.align : 'Left' };
@@ -482,12 +563,18 @@
     const sz = sizes(st);
     const color = parseInt(String(settings.textColor || '#dcdcdc').replace('#', ''), 16) || 0xdcdcdc;
     if (ctx.summary) return [...summaryGroups(ctx.summary, ctx, st, color), ...bannerGroups(ctx, st.font)];
+    const szAll = sz;
+    const baseColor = color;
     const list = placed(settings.overlay, st);
     const heat = tempColors(settings, stats, ctx);
     const statGroups = list.map(({ name, i }) => {
       const id = ids(i);
       const pos = slot(i, list.length, st);
       const v = read(name, stats, ctx);
+      // Free layout: this stat's own colour and size.
+      const own = st.preset === 'free' ? st.slotStyle[i] : null;
+      const sz = own?.size ? sizes({ ...st, size: (st.size * own.size) / 100 }) : szAll;
+      const color = own?.color ? hexInt(own.color, baseColor) : baseColor;
       const valueColor = heat && TEMP_ITEMS[name] ? heat[TEMP_ITEMS[name]] : color;
       const box = st.effect === 'box' ? { background: 'BackGround_Color', backgroundColor: BOX_COLOR, gradientColor: 0 } : {};
       const label = (labelId, text, textSize, line, textColor = color) => ({ labelId, gapLeft: 0, line, textColor, text, textSize, textFont: st.font, ...box });
@@ -499,7 +586,7 @@
       return { groupId: id.groupId, groupX: pos.x, groupY: pos.y, groupWidth: pos.width, groupHeight: sz.value, textAlign: pos.align, lineGap: -10, labels };
     });
     // Shadow: a black copy of each stat, a few pixels down and right, sent first so it's drawn underneath.
-    const shadows = st.effect === 'shadow' ? statGroups.map((g) => shadowOf(g, sz)) : [];
+    const shadows = st.effect === 'shadow' ? statGroups.map((g) => shadowOf(g, { value: g.groupHeight })) : [];
     return [...shadows, ...statGroups, ...npGroups(settings, ctx, color, st.font), ...bannerGroups(ctx, st.font)];
   }
 
@@ -586,7 +673,7 @@
   const api = {
     ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, TEMP_ITEMS,
-    bannerGroups, placed, slots, trimSlots, compact, SENSOR_COUNT, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, placed, slots, trimSlots, compact, SENSOR_COUNT, SMART_COUNT, SMART_NAMES, SMART_WHEN, SMART_DEFAULT, smartPick, usedNames, CLOCK_DEFAULTS, clockOptions, fmtTime, fmtDate, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;
