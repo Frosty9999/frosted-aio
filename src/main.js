@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, powerMonitor, dialog, Tray, Menu, shell, globalShortcut, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, powerMonitor, dialog, Tray, Menu, shell, globalShortcut, Notification, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile, spawn } = require('child_process');
@@ -108,6 +108,17 @@ const DEFAULTS = {
   stream: { platform: 'twitch', channel: '', youtubeKey: '' },
   overlay: ['CPU Temperature', 'CPU Usage', 'CPU Power', 'Memory Usage', 'GPU Temperature', 'GPU Usage', 'GPU Power', 'Clock'],
   textColor: '#dcdcdc',
+  // Text colour picked from the video's thumbnail instead (picked again whenever the video changes).
+  textColorAuto: false,
+  // Colour rules: a stat's number turns a colour above/below a limit, [{ item, op, value, color }] (overlay.js).
+  colorRules: [],
+  // Number formats per stat: { 'CPU Frequency': { decimals: 'auto'|0|1|2, unit: 'auto'|'GHz'|... } } (overlay.js).
+  numberFormats: {},
+  // "File Text" item: the first line of this text file, read every second. title '' = the file's name.
+  fileText: { path: '', title: '' },
+  // Windows notifications flash on the pump screen for `seconds`: from every app (all) or the apps chosen.
+  // known: apps seen sending notifications (for the list to choose from). body: also show the message text.
+  notifyBanner: { enabled: false, all: false, apps: [], known: [], seconds: 6, placement: 'top', body: false, color: '#2d6cdf' },
   badges: { cpu: true, gpu: true }, // CPU/GPU name pills at the top of the screen, like KANALI
   overlayStyle: { font: 'roboto-regular', size: 100, preset: 'columns', titles: true },
   customText: 'My PC',
@@ -196,7 +207,7 @@ function loadSettings(from) {
   settings = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
   // Grouped settings: fill in any options added since the file was saved.
-  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek', 'gameSummary']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
+  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek', 'gameSummary', 'fileText', 'notifyBanner']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
@@ -305,14 +316,217 @@ function userConfig() {
 
 // ---------- stats overlay (layout and items live in overlay.js, shared with the preview) ----------
 
-const overlayCtx = () => ({ unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners(), summary: summaryShown(), clock: settings.clockFormat, smart: settings.smartItems });
+const overlayCtx = () => ({
+  unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners(),
+  summary: summaryShown(), clock: settings.clockFormat, smart: settings.smartItems, formats: settings.numberFormats, fileText: fileTextState, ruleColors: ruleShown
+});
 
 // Big warnings drawn over everything: a stopped pump, a muted microphone.
 function banners() {
   const out = [];
   if (alertState.pump.active) out.push({ text: 'PUMP STOPPED', placement: 'center', color: 0xd93636 });
   if (settings.mic.banner && micMuted === true) out.push({ text: 'MIC MUTED', placement: settings.mic.placement, color: 0xd93636 });
+  if (notifShown) out.push({ text: notifShown.text, placement: settings.notifyBanner.placement, color: parseInt(String(settings.notifyBanner.color).slice(1), 16) || 0x2d6cdf, wide: true });
   return out;
+}
+
+// Something drawn on the screen changed outside the per-second tick: re-send the layout if it needs it.
+function overlayNow() {
+  if (bridge?.device && currentLayoutKey() !== lastLayoutKey) appliers.overlay();
+  win?.webContents.send('stats', liveStats());
+}
+
+// ---------- notification banner (notify.ps1) ----------
+// Windows notifications from the chosen apps flash on the pump screen, one at a time, for a few seconds.
+
+let notifProc = null;
+let notifRetry = null;
+let notifStatus = ''; // what Windows said about reading notifications: Allowed / Denied / Unspecified / Error
+let notifQueue = [];
+let notifShown = null;
+let notifTimer = null;
+function startNotify() {
+  if (notifProc || quitting || uiTest) return;
+  clearTimeout(notifRetry);
+  const p = spawn('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', unpackedScript('notify.ps1'), '-ParentPid', String(process.pid)], { windowsHide: true });
+  notifProc = p;
+  let buf = '';
+  p.stdout.on('data', (d) => {
+    buf += d.toString('utf8');
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop();
+    for (const l of lines) {
+      let o;
+      try {
+        o = JSON.parse(l);
+      } catch {
+        continue;
+      }
+      if (o.status) {
+        if (o.status !== notifStatus) log('notifications:', o.status, o.error || '');
+        notifStatus = o.status;
+        rememberApps(o.apps || []);
+        win?.webContents.send('stats', liveStats());
+      } else onNotification(o);
+    }
+  });
+  p.stderr.on('data', (d) => log('notify helper:', String(d).trim().slice(0, 300)));
+  p.on('exit', (code) => {
+    if (notifProc !== p) return;
+    notifProc = null;
+    // Not allowed: wait for the user to allow it (turning the banner off and on tries again).
+    if (!quitting && notifStatus !== 'Denied') notifRetry = setTimeout(updateHelpers, 30000);
+    if (code) log('notify helper exited', code);
+  });
+}
+function stopNotify() {
+  clearTimeout(notifRetry);
+  const p = notifProc;
+  notifProc = null;
+  p?.kill();
+  notifQueue = [];
+}
+// Apps seen sending notifications, for the list in the window.
+function rememberApps(list) {
+  const nb = settings.notifyBanner;
+  const add = list.map((a) => String(a || '').trim().slice(0, 40)).filter((a) => a && !nb.known.includes(a));
+  if (!add.length) return;
+  settings.notifyBanner = { ...nb, known: [...nb.known, ...add].slice(-40) };
+  saveSettings();
+  win?.webContents.send('settings', settings);
+}
+function onNotification(n, test = false) {
+  const app = String(n.app || '').trim();
+  if (!app) return;
+  rememberApps([app]);
+  const o = settings.notifyBanner;
+  if (!test && (!o.enabled || (!o.all && !o.apps.includes(app)))) return;
+  const one = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  let text = `${app}: ${one(n.title) || 'New notification'}`;
+  if (o.body && one(n.body)) text += ` - ${one(n.body)}`;
+  const max = Overlay.charsFor(Overlay.W - 320, 54, Overlay.style(settings.overlayStyle).font) - 6;
+  if (text.length > max) text = text.slice(0, max - 3).trimEnd() + '...';
+  notifQueue = [...notifQueue, { text }].slice(-3);
+  if (!notifShown) nextNotification();
+}
+function nextNotification() {
+  clearTimeout(notifTimer);
+  notifShown = notifQueue.shift() || null;
+  overlayNow();
+  if (notifShown) notifTimer = setTimeout(nextNotification, Math.max(2, Math.min(30, Number(settings.notifyBanner.seconds) || 6)) * 1000);
+}
+
+// ---------- "File Text" item ----------
+// The first line with text in settings.fileText.path, read every second while the item is on a page.
+
+let fileTextState = null; // { title, text }
+let fileTextBusy = false;
+function readFileText() {
+  const f = settings.fileText;
+  if (!f.path || !overlayUses('File Text')) {
+    fileTextState = null;
+    return;
+  }
+  if (fileTextBusy) return;
+  fileTextBusy = true;
+  const title = String(f.title || '').trim().slice(0, 24) || path.basename(f.path).replace(/\.[^.]+$/, '').slice(0, 24);
+  fs.promises
+    .open(f.path, 'r')
+    .then(async (h) => {
+      try {
+        const b = Buffer.alloc(4096);
+        const { bytesRead } = await h.read(b, 0, b.length, 0);
+        const raw = b.subarray(0, bytesRead);
+        const text = raw[0] === 0xff && raw[1] === 0xfe ? raw.subarray(2).toString('utf16le') : raw.toString('utf8').replace(/^\uFEFF/, '');
+        const line = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).find(Boolean) || ' ';
+        fileTextState = { title, text: line.slice(0, 32) };
+      } finally {
+        await h.close();
+      }
+    })
+    .catch(() => (fileTextState = { title, text: '--' }))
+    .finally(() => (fileTextBusy = false));
+}
+
+// ---------- colour rules ----------
+// A rule's colour shows (or goes) only after the number has stayed past the limit for 2 seconds, so a
+// number sitting right on the limit doesn't flick the colour (and re-send the layout) every second.
+
+let ruleShown = {};
+const rulePending = {};
+function updateRuleColors() {
+  const now = Overlay.ruleColors(overlaySettings(), overlayStats(), overlayCtx());
+  const next = {};
+  for (const [k, c] of Object.entries(now)) {
+    if (!(k in ruleShown) || ruleShown[k] === c) {
+      next[k] = c;
+      delete rulePending[k];
+      continue;
+    }
+    const p = rulePending[k];
+    if (p && p.color === c && Date.now() - p.since >= 1500) {
+      next[k] = c;
+      delete rulePending[k];
+    } else {
+      if (!p || p.color !== c) rulePending[k] = { color: c, since: Date.now() };
+      next[k] = ruleShown[k];
+    }
+  }
+  ruleShown = next;
+}
+
+// ---------- text colour from the video ----------
+// A readable colour in the video's main hue: light over dark videos, dark over bright ones. Worked out from
+// the video's thumbnail and kept per thumbnail.
+
+const videoColors = new Map();
+const shownMediaFile = () => (settings.layout === 'dual' ? settings.splitLeft || settings.splitRight : settings.media);
+function videoColor(fileName = shownMediaFile()) {
+  const t = fileName && thumbFor(fileName);
+  if (!t) return null;
+  if (videoColors.has(t)) return videoColors.get(t);
+  let c = null;
+  try {
+    const img = nativeImage.createFromPath(t);
+    if (!img.isEmpty()) c = colorFromPixels(img.resize({ width: 64 }).toBitmap());
+  } catch (e) {
+    log('video colour failed:', e.message);
+  }
+  videoColors.set(t, c);
+  return c;
+}
+// BGRA pixels -> '#rrggbb'.
+function colorFromPixels(px) {
+  const BINS = 24;
+  const bins = new Array(BINS).fill(0);
+  let lum = 0;
+  let n = 0;
+  for (let i = 0; i + 3 < px.length; i += 4) {
+    const b = px[i] / 255;
+    const g = px[i + 1] / 255;
+    const r = px[i + 2] / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    lum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    n++;
+    const sat = max ? (max - min) / max : 0;
+    if (sat < 0.3 || max < 0.2) continue;
+    const d = max - min;
+    let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    bins[Math.floor(h / (360 / BINS)) % BINS] += sat * max;
+  }
+  if (!n) return null;
+  const light = lum / n < 0.55; // a darker video gets light text
+  const best = bins.indexOf(Math.max(...bins));
+  if (bins[best] / n < 0.04) return light ? '#f2f2f2' : '#161616'; // hardly any colour in it
+  return hslHex(((best + 0.5) * 360) / BINS, 0.85, light ? 0.78 : 0.24);
+}
+function hslHex(h, s, l) {
+  const k = (m) => (m + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (m) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(m) - 3, 9 - k(m), 1))));
+  return '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
 
 // ---------- Now Playing helper ----------
@@ -380,7 +594,11 @@ function overlaySettings() {
     // Locked: just the time and date along the bottom.
     s = { ...s, overlay: ['Clock', 'Date'], overlayStyle: { ...Overlay.style(s.overlayStyle), preset: 'row' }, nowPlaying: { ...s.nowPlaying, enabled: false }, badges: { cpu: false, gpu: false } };
   }
-  return alertActive().length && settings.alerts.redText ? { ...s, textColor: ALERT_COLOR, tempColors: { enabled: false } } : s;
+  if (settings.textColorAuto) {
+    const c = videoColor();
+    if (c) s = { ...s, textColor: c };
+  }
+  return alertActive().length && settings.alerts.redText ? { ...s, textColor: ALERT_COLOR, tempColors: { enabled: false }, colorRules: [] } : s;
 }
 
 // ---------- overlay pages ----------
@@ -784,6 +1002,9 @@ function updateHelpers() {
   }
   if ((settings.mic.banner || overlayUses('Microphone')) && !quitting) startMic();
   else stopMic();
+  if (settings.notifyBanner.enabled && !quitting) startNotify();
+  else stopNotify();
+  readFileText();
   const smartGame = Overlay.allPages(settings).some((page) => Overlay.SMART_NAMES.some((n, k) => page.includes(n) && settings.smartItems[k]?.when === 'game'));
   const wantGame = (overlayUses('Game Time') || settings.gameSummary.enabled || smartGame) && !quitting;
   if (wantGame && !gameTimer) {
@@ -893,7 +1114,10 @@ function detectHardwareNames() {
 }
 
 const labelUpdates = () => Overlay.updates(overlaySettings(), overlayStats(), overlayCtx());
-const currentLayoutKey = () => Overlay.layoutKey(overlaySettings(), overlayCtx(), overlayStats());
+const currentLayoutKey = () => {
+  const s = overlaySettings();
+  return Overlay.layoutKey(s, overlayCtx(), overlayStats()) + s.textColor; // the colour can change on its own (matching the video)
+};
 
 // ---------- fan ----------
 
@@ -1019,6 +1243,7 @@ async function tick() {
     /* skip this tick */
   }
   busy = false;
+  readFileText();
   if (Date.now() - lastDiskCheck > 30000) {
     lastDiskCheck = Date.now();
     fs.promises
@@ -1029,6 +1254,7 @@ async function tick() {
   if (bridge?.device) {
     // Now Playing appearing/disappearing changes the layout (bar, compact rows): re-send it. Otherwise just text.
     updateTempSteps();
+    updateRuleColors();
     const key = currentLayoutKey();
     if (key !== lastLayoutKey) {
       lastLayoutKey = key;
@@ -1057,7 +1283,7 @@ async function tick() {
 const liveStats = () => ({
   ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost,
   micMuted, locked: lockedNow(), stream: streamInfo, summary: summaryShown(), game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
-  peeking: peekPage !== null,
+  peeking: peekPage !== null, fileText: fileTextState, notifyStatus: notifStatus, autoTextColor: settings.textColorAuto ? videoColor() : null, ruleColors: ruleShown,
   fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: peekPage ?? pageIndex, tempSteps, fanTune: fanTuner?.state || null
 });
 
@@ -1586,6 +1812,13 @@ function createTray() {
 const autostartOpts = () => ({ execPath: process.execPath, appPath: app.getAppPath(), isPackaged: app.isPackaged });
 
 ipcMain.handle('media:pick', (_e, target) => pickMedia(target));
+ipcMain.handle('media:color', () => videoColor());
+ipcMain.handle('fileText:pick', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Text file to show', properties: ['openFile'], filters: [{ name: 'Text files', extensions: ['txt', 'log', 'csv', 'md', 'json'] }, { name: 'All files', extensions: ['*'] }] });
+  return r.canceled ? '' : r.filePaths[0] || '';
+});
+ipcMain.handle('notify:settings', () => shell.openExternal('ms-settings:privacy-notifications'));
+ipcMain.handle('notify:test', () => onNotification({ app: 'Frosted-AIO', title: 'Test notification', body: 'This is how a notification looks on the pump screen.' }, true));
 ipcMain.handle('media:add', (_e, target, edit) => addMedia(target, edit));
 ipcMain.handle('games:list', () => readGames());
 // "Show a sample": the last session's card (or a made-up one) on the pump screen.
@@ -1696,6 +1929,26 @@ function changeSettings(section, patch, { notify = false } = {}) {
   if (section === 'remote' && patch.remote) {
     const port = Number(patch.remote.port);
     patch = { ...patch, remote: { ...settings.remote, enabled: !!patch.remote.enabled, port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : settings.remote.port } };
+  }
+  if (patch.colorRules) patch = { ...patch, colorRules: Overlay.ruleOptions(patch.colorRules) };
+  if (patch.numberFormats) {
+    const clean = {};
+    for (const [k, v] of Object.entries(patch.numberFormats || {})) {
+      if (!Overlay.FORMAT_ITEMS.includes(k)) continue;
+      const f = Overlay.formatOptions(v);
+      if (f.unit !== 'auto' && f.unit !== 'none' && !(Overlay.FORMAT_UNITS[k] || []).includes(f.unit)) f.unit = 'auto';
+      if (f.decimals !== 'auto' || f.unit !== 'auto') clean[k] = f;
+    }
+    patch = { ...patch, numberFormats: clean };
+  }
+  if (patch.fileText) patch = { ...patch, fileText: { path: String(patch.fileText.path || '').slice(0, 500), title: String(patch.fileText.title || '').slice(0, 24) } };
+  if (patch.notifyBanner) {
+    const n = { ...settings.notifyBanner, ...patch.notifyBanner };
+    n.apps = (Array.isArray(n.apps) ? n.apps : []).map(String).slice(0, 40);
+    n.seconds = Math.max(2, Math.min(30, Math.round(Number(n.seconds) || 6)));
+    if (!['top', 'center', 'bottom'].includes(n.placement)) n.placement = 'top';
+    if (!/^#[0-9a-f]{6}$/i.test(n.color || '')) n.color = '#2d6cdf';
+    patch = { ...patch, notifyBanner: n };
   }
   if (section === 'mediaNames' && patch.mediaNames) {
     const clean = {};

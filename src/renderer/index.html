@@ -213,6 +213,8 @@
                 <input type="color" id="customColor" />
               </label>
               <input type="text" class="hex" id="hexColor" maxlength="7" spellcheck="false" aria-label="Hex color" />
+              <button class="ghost small" id="matchVideo" title="Pick a readable colour from the video on the screen">Match video</button>
+              <label class="check" title="Pick the colour again whenever the video changes"><input type="checkbox" id="autoColor" /><span>Keep matching</span></label>
             </div>
             <div class="color-row temp-row">
               <label class="check"><input type="checkbox" id="tcOn" /><span>Color temperatures by heat</span></label>
@@ -275,6 +277,13 @@
                 <span class="color-label">Custom text</span>
                 <input type="text" class="text-in" id="customText" maxlength="24" spellcheck="false" placeholder="e.g. My PC" />
               </div>
+              <div class="style-cell grow" id="fileTextCell" hidden>
+                <span class="color-label">Text file</span>
+                <span class="file-path" id="filePath">No file chosen</span>
+                <button class="ghost small" id="fileBrowse">Choose file</button>
+                <input type="text" class="text-in short" id="fileTitle" maxlength="24" spellcheck="false" placeholder="Label (file name)" />
+                <span class="hint inline" id="fileNow"></span>
+              </div>
               <div class="style-cell grow" id="batteryCell" hidden>
                 <span class="color-label">Battery of</span>
                 <select id="batteryDevice" aria-label="Battery device"></select>
@@ -311,6 +320,47 @@
                 <span class="hint inline">Each one shows a stat while something is true, and another stat the rest of the time.</span>
               </div>
               <div class="smart-list" id="smartCells"></div>
+            </div>
+
+            <details class="np-card fold-card" id="rulesCard">
+              <summary><span class="color-label">Colour rules</span><span class="hint inline" id="rulesSummary"></span></summary>
+              <p class="hint">A stat's number turns a colour while it's above or below a limit, like GPU usage red above 90. Limits use the number as shown
+                (°F if you use Fahrenheit, GHz if you show GHz). If two rules match, the stricter one wins.</p>
+              <div class="rule-list" id="ruleRows"></div>
+              <button class="ghost small" id="ruleAdd">+ Add rule</button>
+            </details>
+
+            <details class="np-card fold-card" id="formatCard">
+              <summary><span class="color-label">Number formats</span><span class="hint inline" id="formatSummary"></span></summary>
+              <p class="hint">Decimals and units for the stats on your pages: GHz instead of MHz, Mbps instead of MB/s, or no unit at all.</p>
+              <div class="format-list" id="formatRows"></div>
+            </details>
+
+            <div class="np-card mic-card notify-card">
+              <div class="np-row">
+                <span class="color-label">Notification banner</span>
+                <label class="switch small"><input type="checkbox" id="nbOn" /><span></span></label>
+                <div class="seg" id="nbPlacement">
+                  <button data-v="top">Top</button>
+                  <button data-v="center">Middle</button>
+                  <button data-v="bottom">Bottom</button>
+                </div>
+                <select id="nbSeconds" aria-label="Show for">
+                  <option value="3">3 s</option>
+                  <option value="6">6 s</option>
+                  <option value="10">10 s</option>
+                  <option value="15">15 s</option>
+                </select>
+                <label class="check" id="nbBodyWrap"><input type="checkbox" id="nbBody" /><span>Message text</span></label>
+                <label class="mini-swatch" title="Banner colour" id="nbColorWrap"><input type="color" id="nbColor" /></label>
+                <button class="ghost small" id="nbTest">Test</button>
+              </div>
+              <div class="nb-apps" id="nbApps">
+                <label class="check"><input type="checkbox" id="nbAll" /><span>Every app</span></label>
+                <div class="app-chips" id="nbAppList"></div>
+              </div>
+              <p class="hint" id="nbHint">Windows notifications from the apps you pick (Discord, say) flash on the pump screen for a few seconds: the app and
+                the title. Apps show up in the list once they've sent a notification.</p>
             </div>
 
             <div class="np-card mic-card">

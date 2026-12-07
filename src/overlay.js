@@ -225,13 +225,20 @@
       get: (s, c) => {
         const sm = c.smart?.[i] || {};
         const name = smartPick(sm, s, c);
-        const it = name && ITEMS[name];
-        if (!it || SMART_NAMES.includes(name)) return { title: `Smart ${i + 1}`, value: '--', unit: '' };
-        const v = it.get(s, c);
-        return { title: v.title ?? it.title, value: String(v.value), unit: v.unit || '' };
+        if (!name || !ITEMS[name] || SMART_NAMES.includes(name)) return { title: `Smart ${i + 1}`, value: '--', unit: '' };
+        return read(name, s, c);
       }
     };
   }
+  // The first line of a text file (settings.fileText, read by main.js every second into ctx.fileText).
+  ITEMS['File Text'] = {
+    short: 'Text file',
+    title: 'File',
+    get: (_s, c) => {
+      const f = c.fileText;
+      return f ? { title: f.title || 'File', value: f.text || ' ', unit: '' } : { title: 'File', value: '--', unit: '' };
+    }
+  };
   // Streaming (main.js fills stats.stream from stream.js).
   const count = (n) => {
     if (n === null || n === undefined || !Number.isFinite(n)) return '--';
@@ -267,13 +274,13 @@
     ['Gaming', ['FPS', 'Frame Time', 'Game Time']],
     ['Network and streaming', ['Network Down', 'Network Up', 'Viewers', 'Followers']],
     ['Time', ['Clock', 'Date', 'Uptime']],
-    ['Other', ['Custom Text', 'Battery', 'Microphone']],
+    ['Other', ['Custom Text', 'File Text', 'Battery', 'Microphone']],
     ['Any sensor', SENSOR_NAMES],
     ['Smart (switches between two)', SMART_NAMES]
   ];
 
   // Items whose title can change while showing (sent with the per-second text).
-  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time', 'Viewers', 'Followers', ...SMART_NAMES];
+  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time', 'Viewers', 'Followers', 'File Text', ...SMART_NAMES];
   const TEMP_ITEMS = { 'CPU Temperature': 'cpu', 'GPU Temperature': 'gpu' };
   const ITEM_ORDER = Object.keys(ITEMS);
 
@@ -383,9 +390,11 @@
       const place = BANNER_Y[b.placement] ? b.placement : 'center';
       const k = (used[place] = (used[place] || 0) + 1) - 1;
       const y = BANNER_Y[place] + (place === 'bottom' ? -k : k) * 130;
+      // wide: a notification (app and title), smaller text across most of the screen.
+      const box = b.wide ? { x: 160, w: W - 320, size: 54 } : { x: 620, w: 1000, size: 72 };
       return {
-        groupId: 700 + i, groupX: 620, groupY: y, groupWidth: 1000, groupHeight: 90, textAlign: 'Center', lineGap: 1,
-        labels: [{ labelId: 7001 + i * 10, gapLeft: 0, line: 0, textColor: 0xffffff, text: `  ${b.text}  `, textSize: 72, textFont: font,
+        groupId: 700 + i, groupX: box.x, groupY: y, groupWidth: box.w, groupHeight: 90, textAlign: 'Center', lineGap: 1,
+        labels: [{ labelId: 7001 + i * 10, gapLeft: 0, line: 0, textColor: 0xffffff, text: `  ${b.text}  `, textSize: box.size, textFont: font,
           background: 'BackGround_Color', backgroundColor: b.color ?? 0xd93636, gradientColor: 0 }]
       };
     });
@@ -571,10 +580,95 @@
   /** The stats in order, without empty slots (for switching to another layout). */
   const compact = (overlay) => (overlay || []).filter((n) => ITEMS[n]);
 
+  // ---------- number formats (settings.numberFormats, comes in as ctx.formats) ----------
+  // Per stat: { decimals: 'auto' | 0 | 1 | 2, unit: 'auto' | one of FORMAT_UNITS[stat] | 'none' (hide it) }.
+  const NOT_NUMBERS = ['Clock', 'Date', 'Custom Text', 'File Text', 'Uptime', 'Game Time', 'Microphone', 'Viewers', 'Followers', ...SMART_NAMES];
+  /** Stats a number format can apply to. */
+  const FORMAT_ITEMS = Object.keys(ITEMS).filter((n) => !NOT_NUMBERS.includes(n));
+  const RATE_UNITS = ['KB/s', 'MB/s', 'Mbps'];
+  const FORMAT_UNITS = {
+    'CPU Frequency': ['MHz', 'GHz'], 'GPU Frequency': ['MHz', 'GHz'], 'Memory Frequency': ['MHz', 'GHz'],
+    'Network Down': RATE_UNITS, 'Network Up': RATE_UNITS
+  };
+  function formatOptions(o) {
+    const d = o && Number(o.decimals);
+    return {
+      decimals: o && o.decimals !== 'auto' && [0, 1, 2].includes(d) ? d : 'auto',
+      unit: o && typeof o.unit === 'string' && o.unit ? o.unit : 'auto'
+    };
+  }
+  const NUMBER = /^-?\d+(\.\d+)?$/;
+  // A few decimals for small numbers (4.85 GHz, 12.4 Mbps), none for big ones.
+  const autoText = (n) => n.toFixed(Math.abs(n) < 10 ? 2 : Math.abs(n) < 100 ? 1 : 0);
+  function applyFormat(name, v, stats, o) {
+    let unit = v.unit;
+    let num = NUMBER.test(v.value) ? Number(v.value) : NaN;
+    let converted = false;
+    const rate = name === 'Network Down' ? stats?.network?.down : name === 'Network Up' ? stats?.network?.up : undefined;
+    if (rate !== undefined && RATE_UNITS.includes(o.unit)) {
+      const b = Math.max(0, Number(rate) || 0);
+      num = o.unit === 'Mbps' ? (b * 8) / 1e6 : o.unit === 'MB/s' ? b / 1048576 : b / 1024;
+      unit = o.unit;
+      converted = true;
+    } else if (o.unit === 'GHz' && unit === 'MHz' && Number.isFinite(num)) {
+      num /= 1000;
+      unit = 'GHz';
+      converted = true;
+    }
+    if (o.unit === 'none') unit = '';
+    if (!Number.isFinite(num)) return { ...v, unit };
+    const value = o.decimals !== 'auto' ? num.toFixed(o.decimals) : converted ? autoText(num) : v.value;
+    return { ...v, value, unit };
+  }
+
+  // key: the stat really shown (a Smart item's current pick), for colour rules.
   function read(name, stats, ctx) {
     const item = ITEMS[name];
     const v = item.get(stats, ctx);
-    return { title: v.title ?? item.title, value: String(v.value), unit: v.unit || '' };
+    const out = { title: v.title ?? item.title, value: String(v.value), unit: v.unit || '', key: v.key || name };
+    const f = ctx?.formats?.[name];
+    return f && !SMART_NAMES.includes(name) ? applyFormat(name, out, stats, formatOptions(f)) : out;
+  }
+
+  // ---------- colour rules (settings.colorRules) ----------
+  // [{ item, op: '>' | '<', value, color }]: the stat's number and unit turn that colour while the number
+  // shown is above / below the limit. When several match, the strictest wins (the highest "above" limit).
+  const MAX_RULES = 12;
+  function ruleOptions(list) {
+    return (Array.isArray(list) ? list : [])
+      .filter((r) => r && ITEMS[r.item] && !SMART_NAMES.includes(r.item) && Number.isFinite(Number(r.value)) && /^#[0-9a-f]{6}$/i.test(r.color || ''))
+      .slice(0, MAX_RULES)
+      .map((r) => ({ item: r.item, op: r.op === '<' ? '<' : '>', value: Number(r.value), color: r.color.toLowerCase() }));
+  }
+  /** The colour (number) rules give a stat showing `value`, or null. */
+  function ruleColor(key, value, rules) {
+    const n = NUMBER.test(String(value).trim()) ? Number(String(value).trim()) : NaN;
+    if (!Number.isFinite(n)) return null;
+    let best = null;
+    for (const r of rules) {
+      if (r.item !== key || !(r.op === '<' ? n < r.value : n > r.value)) continue;
+      if (!best || (best.op === r.op && (r.op === '>' ? r.value > best.value : r.value < best.value))) best = r;
+    }
+    return best ? hexInt(best.color, null) : null;
+  }
+  /** { stat: colour | null } for every stat the rules mention (main.js holds these steady for a moment). */
+  function ruleColors(settings, stats, ctx) {
+    const rules = ruleOptions(settings.colorRules);
+    const out = {};
+    for (const key of new Set(rules.map((r) => r.item))) {
+      try {
+        out[key] = ruleColor(key, read(key, stats, ctx).value, rules);
+      } catch {
+        out[key] = null;
+      }
+    }
+    return out;
+  }
+  // The rule colour for a stat being drawn: main's steady value when it has one, else worked out now.
+  function ruleFor(v, rules, ctx) {
+    if (!rules.length) return null;
+    if (ctx.ruleColors && v.key in ctx.ruleColors) return ctx.ruleColors[v.key];
+    return ruleColor(v.key, v.value, rules);
   }
 
   /** Label groups for CMD_Set_RunConfig (without the CPU/GPU badges). Includes Now Playing when it shows. */
@@ -587,6 +681,7 @@
     const baseColor = color;
     const list = placed(settings.overlay, st);
     const heat = tempColors(settings, stats, ctx);
+    const rules = ruleOptions(settings.colorRules);
     const statGroups = list.map(({ name, i }) => {
       const id = ids(i);
       const pos = slot(i, list.length, st);
@@ -595,7 +690,8 @@
       const own = st.preset === 'free' ? st.slotStyle[i] : null;
       const sz = own?.size ? sizes({ ...st, size: (st.size * own.size) / 100 }) : szAll;
       const color = own?.color ? hexInt(own.color, baseColor) : baseColor;
-      const valueColor = heat && TEMP_ITEMS[name] ? heat[TEMP_ITEMS[name]] : color;
+      const rule = ruleFor(v, rules, ctx);
+      const valueColor = rule !== null && rule !== undefined ? rule : heat && TEMP_ITEMS[name] ? heat[TEMP_ITEMS[name]] : color;
       const box = st.effect === 'box' ? { background: 'BackGround_Color', backgroundColor: BOX_COLOR, gradientColor: 0 } : {};
       const label = (labelId, text, textSize, line, textColor = color) => ({ labelId, gapLeft: 0, line, textColor, text, textSize, textFont: st.font, ...box });
       const t = padded(v, st);
@@ -667,7 +763,9 @@
     const st = style(settings.overlayStyle);
     const items = placed(settings.overlay, st).map((p) => `${p.i}:${p.name}`);
     const heat = items.some((n) => TEMP_ITEMS[n.split(':')[1]]) ? tempColors(settings, stats, ctx) : null;
-    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, (ctx.banners || []).map((b) => b.text + b.placement), ctx.summary ? ctx.summary.id : 0]);
+    const rules = ruleOptions(settings.colorRules);
+    const ruled = rules.length ? placed(settings.overlay, st).map((p) => ruleFor(read(p.name, stats, ctx), rules, ctx)) : [];
+    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, ruled, (ctx.banners || []).map((b) => b.text + b.placement), ctx.summary ? ctx.summary.id : 0]);
   }
 
   /** Per-second text updates for CMD_Update_UIItemText. */
@@ -693,7 +791,7 @@
   const api = {
     ITEM_GROUPS, W, H, FONTS, FAMILIES, WEIGHTS, fontId, PRESETS, ITEMS, ITEM_ORDER, NP_DEFAULTS, TEMP_DEFAULTS, TEMP_STEPS, PAGES_DEFAULTS,
     tempOptions, tempStep, stepColor, tempColors, pagesOptions, allPages, pageCount, withPage, pageStyle, pageSettings, TEMP_ITEMS,
-    bannerGroups, placed, slots, trimSlots, compact, MAX_SLOTS, SENSOR_COUNT, SMART_COUNT, SMART_NAMES, SMART_WHEN, SMART_DEFAULT, smartPick, usedNames, CLOCK_DEFAULTS, clockOptions, fmtTime, fmtDate, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
+    bannerGroups, placed, FORMAT_ITEMS, FORMAT_UNITS, formatOptions, ruleOptions, ruleColors, MAX_RULES, charsFor, slots, trimSlots, compact, MAX_SLOTS, SENSOR_COUNT, SMART_COUNT, SMART_NAMES, SMART_WHEN, SMART_DEFAULT, smartPick, usedNames, CLOCK_DEFAULTS, clockOptions, fmtTime, fmtDate, EFFECTS, anchorOf, summaryGroups, style, sizes, slot, ids, visibleItems, read, groups, updates, layoutKey, npVisible, npOptions, appName, clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Overlay = api;

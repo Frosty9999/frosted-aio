@@ -129,6 +129,7 @@ api.onStats((st) => {
   showNight(st.night);
   showAlerts(st);
   if (s) showMicState(st);
+  if (s) showLiveExtras(st);
   if (s && !$('streamCell').hidden) showStreamHint(st);
   if (s && (st.page ?? 0) !== livePage) {
     livePage = st.page ?? 0;
@@ -1246,6 +1247,10 @@ function renderOverlay() {
   renderSensorCells();
   renderSmartCells();
   renderClockCell();
+  renderFileText();
+  renderRules();
+  renderFormats();
+  renderNotify();
   renderSelBar(st);
   renderStream();
   renderMic();
@@ -1445,7 +1450,9 @@ document.querySelectorAll('[data-media]').forEach((b) => (b.onclick = () => api.
 let previewDrag = null; // a stat being dragged on the preview (Free layout)
 let selSlot = null; // the stat picked on the preview (Free layout): its own colour/size, arrow keys move it
 let freeMore = false; // Free layout: stats 9-16 shown in the list
-function renderOverlayPreview(color = s.textColor) {
+// The text colour on the screen: matched to the video when that's on.
+const shownTextColor = () => (s.textColorAuto && lastStats?.autoTextColor) || s.textColor;
+function renderOverlayPreview(color = shownTextColor()) {
   if (previewDrag) return; // don't redraw under the pointer
   const box = $('overlayPreview');
   const st = Overlay.style(s.overlayStyle);
@@ -1454,9 +1461,10 @@ function renderOverlayPreview(color = s.textColor) {
   box.style.color = color;
   const stats = lastStats ? { ...PREVIEW_STATS, ...lastStats } : PREVIEW_STATS;
   const shownSettings = { ...Overlay.withPage({ ...s, overlayPages: { ...pagesOpt(), enabled: true } }, editPage), textColor: color };
-  if (lastStats?.alerts?.length && s.alerts?.redText) shownSettings.tempColors = { enabled: false };
+  if (lastStats?.alerts?.length && s.alerts?.redText) Object.assign(shownSettings, { tempColors: { enabled: false }, colorRules: [] });
   const battery = lastStats ? lastStats.battery : { name: 'Xbox Wireless Controller', level: 64 };
-  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [], summary: lastStats?.summary || null, clock: s.clockFormat, smart: s.smartItems });
+  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [], summary: lastStats?.summary || null, clock: s.clockFormat, smart: s.smartItems,
+    formats: s.numberFormats, fileText: lastStats ? lastStats.fileText : { title: 'notes', text: 'First line of the file' }, ruleColors: lastStats?.ruleColors });
   const free = st.preset === 'free' && !lastStats?.summary;
   box.classList.toggle('free', free);
   const pct = (px, total) => `${(px / total) * 100}%`;
@@ -1693,7 +1701,8 @@ function normalizeHex(v) {
 }
 
 function renderSwatches() {
-  const current = (normalizeHex(s.textColor) || '#dcdcdc').toLowerCase();
+  const current = (normalizeHex(shownTextColor()) || '#dcdcdc').toLowerCase();
+  $('autoColor').checked = !!s.textColorAuto;
   const isPreset = SWATCHES.includes(current);
   $('swatches').replaceChildren(
     ...SWATCHES.map((c) => {
@@ -1701,7 +1710,7 @@ function renderSwatches() {
       b.style.background = c;
       b.title = c;
       b.className = current === c ? 'on' : '';
-      b.onclick = () => save('overlay', { textColor: c });
+      b.onclick = () => save('overlay', { textColor: c, textColorAuto: false });
       return b;
     })
   );
@@ -1722,7 +1731,7 @@ $('customColor').oninput = (e) => {
   $('hexColor').value = c;
   renderOverlayPreview(c);
 };
-$('customColor').onchange = (e) => save('overlay', { textColor: e.target.value.toLowerCase() });
+$('customColor').onchange = (e) => save('overlay', { textColor: e.target.value.toLowerCase(), textColorAuto: false });
 
 $('hexColor').oninput = (e) => {
   const c = normalizeHex(e.target.value);
@@ -1732,7 +1741,7 @@ $('hexColor').oninput = (e) => {
 const commitHex = (e) => {
   const c = normalizeHex(e.target.value);
   if (c) {
-    if (c !== s.textColor) save('overlay', { textColor: c });
+    if (c !== s.textColor || s.textColorAuto) save('overlay', { textColor: c, textColorAuto: false });
   } else {
     e.target.value = s.textColor;
     e.target.classList.remove('bad');
@@ -1741,6 +1750,205 @@ const commitHex = (e) => {
 };
 $('hexColor').onchange = commitHex;
 $('hexColor').onkeydown = (e) => e.key === 'Enter' && e.target.blur();
+
+// Match video: a readable colour in the video's main hue (from its thumbnail, worked out in main).
+$('matchVideo').onclick = async () => {
+  const c = await api.videoColor?.();
+  if (c) save('overlay', { textColor: c });
+  else {
+    $('matchVideo').textContent = 'No thumbnail yet';
+    setTimeout(() => ($('matchVideo').textContent = 'Match video'), 2500);
+  }
+};
+$('autoColor').onchange = async (e) => {
+  const patch = { textColorAuto: e.target.checked };
+  if (e.target.checked) {
+    const c = await api.videoColor?.();
+    if (c) patch.textColor = c; // also the colour kept if this is turned off again
+  }
+  save('overlay', patch);
+};
+
+// ---------- text file item ----------
+function renderFileText() {
+  const used = usedAnywhere('File Text');
+  $('fileTextCell').hidden = !used;
+  if (!used) return;
+  const f = s.fileText || { path: '', title: '' };
+  $('filePath').textContent = f.path ? f.path.split(/[\\/]/).pop() : 'No file chosen';
+  $('filePath').title = f.path || '';
+  if (document.activeElement !== $('fileTitle')) $('fileTitle').value = f.title || '';
+  showLiveExtras(lastStats);
+}
+$('fileBrowse').onclick = async () => {
+  const p = await api.pickTextFile?.();
+  if (p) save('fileText', { fileText: { ...(s.fileText || {}), path: p } });
+};
+{
+  let t;
+  $('fileTitle').oninput = (e) => {
+    clearTimeout(t);
+    t = setTimeout(() => save('fileText', { fileText: { ...(s.fileText || {}), title: e.target.value.trim() } }), 600);
+  };
+}
+// Bits of the overlay panel that follow the live stats: the file's current line, notification access.
+function showLiveExtras(st) {
+  if (!$('fileTextCell').hidden) $('fileNow').textContent = !s.fileText?.path ? 'Shows the first line, read every second.' : st?.fileText ? `Now: ${st.fileText.text}` : '';
+  showNotifyHint(st);
+}
+
+// ---------- colour rules ----------
+const RULE_DEFAULT = { item: 'GPU Usage', op: '>', value: 90, color: '#ff4d4d' };
+const rulesNow = () => (Array.isArray(s.colorRules) ? s.colorRules.map((r) => ({ ...r })) : []);
+const saveRules = (list) => save('overlay', { colorRules: list });
+// A stat dropdown with the stats that have a number.
+function numberStatSelect(value, label, onPick, only) {
+  const sel = document.createElement('select');
+  sel.setAttribute('aria-label', label);
+  for (const [group, names] of Overlay.ITEM_GROUPS) {
+    const list = names.filter((n) => Overlay.FORMAT_ITEMS.includes(n) && (!only || only.includes(n)));
+    if (!list.length) continue;
+    const g = document.createElement('optgroup');
+    g.label = group;
+    g.append(...list.map((n) => opt(n, Overlay.ITEMS[n].short)));
+    sel.append(g);
+  }
+  sel.value = value;
+  sel.onchange = () => onPick(sel.value);
+  return sel;
+}
+function renderRules() {
+  const rules = rulesNow();
+  $('rulesSummary').textContent = rules.length ? `${rules.length} rule${rules.length === 1 ? '' : 's'}` : 'none yet';
+  const focused = document.activeElement;
+  if (focused && $('ruleRows').contains(focused) && focused.tagName !== 'BUTTON') return;
+  const unit = (name) => {
+    const v = Overlay.read(name, lastStats ? { ...PREVIEW_STATS, ...lastStats } : PREVIEW_STATS, { unit: s.unit, formats: s.numberFormats, smart: s.smartItems });
+    return v.unit || '';
+  };
+  $('ruleRows').replaceChildren(...rules.map((r, i) => {
+    const row = document.createElement('div');
+    row.className = 'rule-row';
+    const set = (patch) => {
+      const list = rulesNow();
+      list[i] = { ...list[i], ...patch };
+      saveRules(list);
+    };
+    const op = document.createElement('select');
+    op.setAttribute('aria-label', 'Above or below');
+    op.append(opt('>', 'above'), opt('<', 'below'));
+    op.value = r.op;
+    op.onchange = () => set({ op: op.value });
+    const num = Object.assign(document.createElement('input'), { type: 'number', className: 'num', value: String(r.value), step: 'any' });
+    num.setAttribute('aria-label', 'Limit');
+    num.onchange = () => Number.isFinite(parseFloat(num.value)) && set({ value: parseFloat(num.value) });
+    const u = Object.assign(document.createElement('span'), { className: 'hint inline', textContent: unit(r.item) });
+    const sw = document.createElement('label');
+    sw.className = 'mini-swatch';
+    sw.style.background = r.color;
+    const col = Object.assign(document.createElement('input'), { type: 'color', value: r.color });
+    col.oninput = () => (sw.style.background = col.value);
+    col.onchange = () => set({ color: col.value.toLowerCase() });
+    sw.append(col);
+    const del = Object.assign(document.createElement('button'), { className: 'ghost small', textContent: '×', title: 'Remove this rule' });
+    del.onclick = () => saveRules(rulesNow().filter((_, k) => k !== i));
+    row.append(numberStatSelect(r.item, 'Stat', (v) => set({ item: v })), op, num, u, sw, del);
+    return row;
+  }));
+  $('ruleAdd').disabled = rules.length >= Overlay.MAX_RULES;
+}
+$('ruleAdd').onclick = () => {
+  // Start from a stat on the screen if there is one.
+  const onScreen = Overlay.FORMAT_ITEMS.find((n) => usedAnywhere(n) && n !== 'GPU Usage' && !rulesNow().some((r) => r.item === n));
+  const first = usedAnywhere('GPU Usage') && !rulesNow().some((r) => r.item === 'GPU Usage') ? 'GPU Usage' : onScreen || RULE_DEFAULT.item;
+  saveRules([...rulesNow(), { ...RULE_DEFAULT, item: first }]);
+  $('rulesCard').open = true;
+};
+
+// ---------- number formats ----------
+function renderFormats() {
+  const used = Overlay.FORMAT_ITEMS.filter((n) => usedAnywhere(n));
+  $('formatCard').hidden = !used.length;
+  if (!used.length) return;
+  const f = s.numberFormats || {};
+  const changed = Object.keys(f).filter((k) => used.includes(k)).length;
+  $('formatSummary').textContent = changed ? `${changed} changed` : '';
+  const focused = document.activeElement;
+  if (focused && $('formatRows').contains(focused) && focused.tagName === 'SELECT') return;
+  const set = (name, patch) => save('overlay', { numberFormats: { ...f, [name]: { ...Overlay.formatOptions(f[name]), ...patch } } });
+  $('formatRows').replaceChildren(...used.map((name) => {
+    const o = Overlay.formatOptions(f[name]);
+    const row = document.createElement('div');
+    row.className = 'format-row';
+    const tag = Object.assign(document.createElement('span'), { className: 'format-name', textContent: Overlay.ITEMS[name].short });
+    const dec = document.createElement('select');
+    dec.setAttribute('aria-label', `${name}: decimals`);
+    dec.append(opt('auto', 'Decimals: auto'), opt('0', 'No decimals'), opt('1', '1 decimal'), opt('2', '2 decimals'));
+    dec.value = String(o.decimals);
+    dec.onchange = () => set(name, { decimals: dec.value === 'auto' ? 'auto' : Number(dec.value) });
+    const un = document.createElement('select');
+    un.setAttribute('aria-label', `${name}: unit`);
+    un.append(opt('auto', 'Unit: normal'), ...(Overlay.FORMAT_UNITS[name] || []).map((u) => opt(u, u)), opt('none', 'No unit'));
+    un.value = o.unit;
+    un.onchange = () => set(name, { unit: un.value });
+    const ex = document.createElement('span');
+    ex.className = 'hint inline format-example';
+    const v = Overlay.read(name, lastStats ? { ...PREVIEW_STATS, ...lastStats } : PREVIEW_STATS, { unit: s.unit, formats: s.numberFormats, smart: s.smartItems, battery: lastStats?.battery });
+    ex.textContent = `${v.value}${v.unit ? ' ' + v.unit : ''}`;
+    row.append(tag, dec, un, ex);
+    return row;
+  }));
+}
+
+// ---------- notification banner ----------
+function renderNotify() {
+  const o = { enabled: false, all: false, apps: [], known: [], seconds: 6, placement: 'top', body: false, color: '#2d6cdf', ...(s.notifyBanner || {}) };
+  const saveNb = (patch) => save('notifyBanner', { notifyBanner: { ...o, ...patch } });
+  $('nbOn').checked = o.enabled;
+  for (const id of ['nbPlacement', 'nbSeconds', 'nbBodyWrap', 'nbColorWrap', 'nbApps']) $(id).hidden = !o.enabled;
+  seg($('nbPlacement'), o.placement, (v) => saveNb({ placement: v }));
+  $('nbSeconds').value = String(o.seconds);
+  if (!$('nbSeconds').value) $('nbSeconds').value = '6';
+  $('nbSeconds').onchange = (e) => saveNb({ seconds: Number(e.target.value) });
+  $('nbBody').checked = o.body;
+  $('nbBody').onchange = (e) => saveNb({ body: e.target.checked });
+  if (document.activeElement !== $('nbColor')) $('nbColor').value = o.color;
+  $('nbColorWrap').style.background = o.color;
+  $('nbColor').oninput = (e) => ($('nbColorWrap').style.background = e.target.value);
+  $('nbColor').onchange = (e) => saveNb({ color: e.target.value.toLowerCase() });
+  $('nbAll').checked = o.all;
+  $('nbAll').onchange = (e) => saveNb({ all: e.target.checked });
+  const apps = [...new Set([...o.known, ...o.apps])].sort((a, b) => a.localeCompare(b));
+  $('nbAppList').classList.toggle('dim', o.all);
+  $('nbAppList').replaceChildren(...(apps.length
+    ? apps.map((a) => {
+      const b = Object.assign(document.createElement('button'), { textContent: a, className: o.apps.includes(a) ? 'on' : '' });
+      b.onclick = () => saveNb({ apps: o.apps.includes(a) ? o.apps.filter((x) => x !== a) : [...o.apps, a] });
+      return b;
+    })
+    : [Object.assign(document.createElement('span'), { className: 'hint inline', textContent: 'No apps yet: they appear here after their first notification.' })]));
+  showNotifyHint(lastStats);
+}
+$('nbOn').onchange = (e) => save('notifyBanner', { notifyBanner: { ...(s.notifyBanner || {}), enabled: e.target.checked } });
+$('nbTest').onclick = () => api.testNotify?.();
+function showNotifyHint(st) {
+  const el = $('nbHint');
+  const status = st?.notifyStatus;
+  const blocked = s?.notifyBanner?.enabled && status && status !== 'Allowed';
+  el.classList.toggle('warn', !!blocked);
+  if (blocked) {
+    el.innerHTML = '';
+    el.append(
+      status === 'Denied' ? 'Windows is blocking apps from reading notifications. ' : `Windows didn't allow reading notifications (${status}). `,
+      Object.assign(document.createElement('a'), { href: '#', textContent: 'Open the Windows setting', onclick: (e) => (e.preventDefault(), api.notifySettings?.()) }),
+      ', turn on "Let apps access your notifications", then switch the banner off and on.'
+    );
+  } else if (el.classList.contains('was-warn') || !el.dataset.base) {
+    el.dataset.base ||= el.textContent;
+    el.textContent = el.dataset.base;
+  }
+  el.classList.toggle('was-warn', !!blocked);
+}
 
 // ---------- cooling ----------
 
@@ -2728,6 +2936,10 @@ function createMock() {
     historyRead: async () => fakeDay(),
     historyOpen: async () => '',
     addMedia: async () => null,
+    videoColor: async () => '#8fd0ff',
+    pickTextFile: async () => '',
+    testNotify: async () => null,
+    notifySettings: async () => null,
     deleteMedia: async () => settings,
     activateProfile: async (id) => (settings = { ...settings, activeProfile: id }),
     createProfile: async () => settings,

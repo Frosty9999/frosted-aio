@@ -41,6 +41,12 @@ software is needed or included.
   over your limit. A **pump warning** does the same, with "PUMP STOPPED" on the screen, if the pump stops.
 - **Drive health:** a warning when Windows reports a drive failing, heavily worn or with uncorrected errors.
 - **Mic muted banner:** a red "MIC MUTED" on the pump screen while Windows' microphone is muted.
+- **Notification banner:** Windows notifications from the apps you pick (Discord, say) flash on the pump screen
+  for a few seconds, with the app and title (and the message, if you want).
+- **Colour rules:** any stat's number turns a colour above or below a limit, like GPU usage red above 90%.
+- **Number formats:** decimals and units per stat, like GHz instead of MHz or Mbps instead of MB/s.
+- **Text from a file:** a stat that shows the first line of any text file, re-read every second.
+- **Match video:** picks a readable text colour from the video on the screen, and can keep doing it when the video changes.
 - **Keyboard shortcuts:** system-wide keys for screen on/off, next profile, night mode, fan boost, brightness,
   play/pause, peeking at a stat page for a few seconds, and each profile.
 - **Phone remote:** a page for your phone's browser on the home network (scan the QR code, sign in with a
