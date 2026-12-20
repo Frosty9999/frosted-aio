@@ -723,3 +723,13 @@ button.primary:hover { filter: brightness(1.08); }
 .lum-key .warn { color: #f5c26b; }
 .lum-opts { display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .lum-swatch { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: inline-block; }
+
+/* Layout gallery. */
+.gallery-box { width: min(980px, calc(100vw - 60px)); max-height: calc(100vh - 60px); overflow: auto; }
+.gallery-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.gallery-card { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.gallery-card .hint { margin: 0; }
+.gallery-preview { pointer-events: none; }
+.gallery-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.preview-tools { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; }
+.preview-tools a { color: var(--accent); }

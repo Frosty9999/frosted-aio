@@ -1366,9 +1366,8 @@ function brandColors(name) {
   return key ? BRAND[key].map(toHex) : ['#2b2f36', '#4a505a'];
 }
 
-function badgePills() {
+function badgePills(b = s.badges || {}) {
   const pills = [];
-  const b = s.badges || {};
   for (const [kind, side] of [['cpu', 'l'], ['gpu', 'r']]) {
     if (!b[kind] || !hw[kind]) continue;
     const [from, to] = brandColors(hw[kind]);
@@ -1468,56 +1467,57 @@ function renderOverlayPreview(color = shownTextColor()) {
     formats: s.numberFormats, fileText: lastStats ? lastStats.fileText : { title: 'notes', text: 'First line of the file' }, ruleColors: lastStats?.ruleColors });
   const free = st.preset === 'free' && !lastStats?.summary;
   box.classList.toggle('free', free);
+  box.replaceChildren(...badgePills(), ...groupNodes(groups, { free, selSlot }));
+}
+
+// Label groups as elements in a box that has the cooler's proportions (sizes are in cqw, so any width works).
+// free: stat slots can be dragged (the editor's preview). Used by the preview, the gallery and the screenshot.
+function groupNodes(groups, { free = false, selSlot: sel = null } = {}) {
   const pct = (px, total) => `${(px / total) * 100}%`;
   const cq = (px) => `${(px / Overlay.W) * 100}cqw`;
-  box.replaceChildren(
-    ...badgePills(),
-    ...groups.map((g) => {
-      const d = document.createElement('div');
-      d.className = 'ov-group';
-      d.style.left = pct(g.groupX, Overlay.W);
-      d.style.top = pct(g.groupY, Overlay.H);
-      d.style.width = pct(g.groupWidth, Overlay.W);
-      d.style.textAlign = g.textAlign.toLowerCase();
-      // Stat slots (groups 100-103 / 200-203, shadows +1000) can be dragged in the Free layout.
-      // Stat slots: groups 100-103 (1-4), 200-203 (5-8), 900-907 (9-16); shadows are +1000.
-      const base = g.groupId >= 1000 ? g.groupId - 1000 : g.groupId;
-      const slotOf = base >= 100 && base <= 103 ? base - 100 : base >= 200 && base <= 203 ? base - 200 + 4 : base >= 900 && base <= 907 ? base - 900 + 8 : -1;
-      if (free && slotOf >= 0) {
-        d.dataset.slot = slotOf;
-        if (g.groupId < 1000) d.classList.add('ov-drag');
-        if (g.groupId < 1000 && Number(d.dataset.slot) === selSlot) d.classList.add('selected');
-      }
-      const byLine = (line) => g.labels.filter((l) => (l.line ?? 0) === line);
-      for (const l of byLine(1)) {
-        const t = document.createElement('div');
-        t.className = 'ov-title';
-        t.style.fontSize = cq(l.textSize);
-        const inner = document.createElement('span');
-        inner.textContent = l.text;
-        inner.style.color = hexOf(l.textColor);
-        if (l.background === 'BackGround_Color') {
-          inner.style.background = hexOf(l.backgroundColor);
-          inner.style.borderRadius = '0.3em';
-        }
-        t.append(inner);
-        d.append(t);
-      }
-      byLine(0).forEach((l, k) => {
-        const span = document.createElement('span');
-        span.className = k ? 'ov-unit' : 'ov-value';
-        span.style.fontSize = cq(l.textSize);
-        span.textContent = l.text;
-        span.style.color = hexOf(l.textColor);
-        if (l.background === 'BackGround_Color') {
-          span.style.background = hexOf(l.backgroundColor);
-          span.style.borderRadius = '0.3em';
-        }
-        d.append(span);
-      });
-      return d;
-    })
-  );
+  const paint = (el, l) => {
+    el.style.color = hexOf(l.textColor);
+    if (l.background === 'BackGround_Color' || /Gardient|Gradient/.test(l.background || '')) {
+      el.style.background = /Gardient|Gradient/.test(l.background) ? `linear-gradient(90deg, ${hexOf(l.backgroundColor)}, ${hexOf(l.gradientColor)})` : hexOf(l.backgroundColor);
+      el.style.borderRadius = '0.3em';
+    }
+  };
+  return groups.map((g) => {
+    const d = document.createElement('div');
+    d.className = 'ov-group';
+    d.style.left = pct(g.groupX, Overlay.W);
+    d.style.top = pct(g.groupY, Overlay.H);
+    d.style.width = pct(g.groupWidth, Overlay.W);
+    d.style.textAlign = g.textAlign.toLowerCase();
+    // Stat slots: groups 100-103 (1-4), 200-203 (5-8), 900-907 (9-16); shadows are +1000.
+    const base = g.groupId >= 1000 ? g.groupId - 1000 : g.groupId;
+    const slotOf = base >= 100 && base <= 103 ? base - 100 : base >= 200 && base <= 203 ? base - 200 + 4 : base >= 900 && base <= 907 ? base - 900 + 8 : -1;
+    if (free && slotOf >= 0) {
+      d.dataset.slot = slotOf;
+      if (g.groupId < 1000) d.classList.add('ov-drag');
+      if (g.groupId < 1000 && Number(d.dataset.slot) === sel) d.classList.add('selected');
+    }
+    const byLine = (line) => g.labels.filter((l) => (l.line ?? 0) === line);
+    for (const l of byLine(1)) {
+      const t = document.createElement('div');
+      t.className = 'ov-title';
+      t.style.fontSize = cq(l.textSize);
+      const inner = document.createElement('span');
+      inner.textContent = l.text;
+      paint(inner, l);
+      t.append(inner);
+      d.append(t);
+    }
+    byLine(0).forEach((l, k) => {
+      const span = document.createElement('span');
+      span.className = k ? 'ov-unit' : 'ov-value';
+      span.style.fontSize = cq(l.textSize);
+      span.textContent = l.text;
+      paint(span, l);
+      d.append(span);
+    });
+    return d;
+  });
 }
 
 const hexOf = (n) => '#' + (Number(n) >>> 0).toString(16).padStart(6, '0').slice(-6);
@@ -1950,6 +1950,126 @@ function showNotifyHint(st) {
   }
   el.classList.toggle('was-warn', !!blocked);
 }
+
+// ---------- layout gallery ----------
+// Ready-made looks: the stats for the page being edited, plus the overlay style (shared by every page).
+const GALLERY = [
+  { id: 'classic', name: 'Classic', desc: 'Eight stats in two columns, like the original app.',
+    overlay: ['CPU Temperature', 'CPU Usage', 'CPU Power', 'Memory Usage', 'GPU Temperature', 'GPU Usage', 'GPU Power', 'Clock'],
+    style: { preset: 'columns', font: 'roboto-regular', size: 100, titles: true, effect: 'none' }, textColor: '#dcdcdc' },
+  { id: 'minimal', name: 'Minimal', desc: 'Three quiet numbers along the bottom.',
+    overlay: ['CPU Temperature', 'GPU Temperature', 'Clock'],
+    style: { preset: 'row', font: 'roboto-light', size: 110, titles: true, effect: 'none' }, textColor: '#f2f2f2' },
+  { id: 'gamer', name: 'Gamer', desc: 'FPS first, and temperatures that change colour with the heat.',
+    overlay: ['FPS', 'Frame Time', 'GPU Usage', 'GPU Temperature', 'CPU Temperature', 'CPU Usage', 'GPU Power', 'Clock'],
+    style: { preset: 'columns', font: 'orbitron-bold', size: 90, titles: true, effect: 'shadow' }, textColor: '#ffffff', tempColors: { enabled: true } },
+  { id: 'bigtemps', name: 'Big temps', desc: 'CPU and GPU temperature, huge, with a small clock.',
+    overlay: ['CPU Temperature', 'GPU Temperature', 'Clock'],
+    style: { preset: 'free', font: 'roboto-medium', size: 100, titles: true, effect: 'none',
+      positions: [{ x: 600, y: 330, align: 'Center' }, { x: 1640, y: 330, align: 'Center' }, { x: 1120, y: 860, align: 'Center' }],
+      slotStyle: [{ size: 230 }, { size: 230 }, { size: 80 }] }, textColor: '#ffffff', tempColors: { enabled: true } },
+  { id: 'clock', name: 'Clock only', desc: 'A big clock with the date, and nothing else.',
+    overlay: ['Clock'],
+    style: { preset: 'free', font: 'roboto-thin', size: 100, titles: true, effect: 'none', positions: [{ x: 1120, y: 360, align: 'Center' }], slotStyle: [{ size: 190 }] },
+    textColor: '#ffffff', badges: { cpu: false, gpu: false } },
+  { id: 'streamer', name: 'Streamer', desc: "Viewers and followers next to your PC's vitals, on dark boxes.",
+    overlay: ['Viewers', 'Followers', 'Uptime', 'Clock', 'CPU Temperature', 'GPU Temperature', 'FPS', 'Network Up'],
+    style: { preset: 'columns', font: 'roboto-condensed-bold', size: 100, titles: true, effect: 'box' }, textColor: '#e8e8ff' }
+];
+const GALLERY_STATS = { ...PREVIEW_STATS, uptime: 5 * 3600 + 42 * 60, stream: { platform: 'twitch', live: true, viewers: 128, followers: 2412 } };
+// The settings a look gives, on top of the current ones (for its preview, and to apply it).
+function lookSettings(d) {
+  const style = { ...Overlay.style(s.overlayStyle), positions: [], slotStyle: [], ...d.style };
+  return { ...s, overlay: d.overlay, overlayStyle: style, textColor: d.textColor, tempColors: { ...Overlay.tempOptions(s.tempColors), enabled: false, ...(d.tempColors || {}) },
+    badges: d.badges || s.badges, nowPlaying: { ...s.nowPlaying, enabled: false }, overlayPages: { enabled: false, pages: [] } };
+}
+function renderGallery() {
+  $('galleryInfo').textContent = `Sets the stats on page ${editPage + 1} and the look of every page. You can undo it.`;
+  $('galleryGrid').replaceChildren(...GALLERY.map((d) => {
+    const set = lookSettings(d);
+    const st = Overlay.style(set.overlayStyle);
+    const card = document.createElement('div');
+    card.className = 'gallery-card';
+    const box = document.createElement('div');
+    box.className = 'overlay-preview gallery-preview';
+    box.dataset.noI18n = '';
+    Object.assign(box.style, Overlay.FONTS[st.font].css);
+    const groups = Overlay.groups(set, GALLERY_STATS, { unit: s.unit, now: new Date(), clock: s.clockFormat, nowPlaying: null, banners: [], formats: s.numberFormats });
+    box.replaceChildren(...badgePills(set.badges || {}), ...groupNodes(groups));
+    const name = Object.assign(document.createElement('b'), { textContent: d.name });
+    const desc = Object.assign(document.createElement('p'), { className: 'hint', textContent: d.desc });
+    const use = Object.assign(document.createElement('button'), { className: 'ghost small', textContent: 'Use this look' });
+    use.onclick = () => applyLook(d);
+    const row = document.createElement('div');
+    row.className = 'gallery-row';
+    row.append(name, use);
+    card.append(box, row, desc);
+    return card;
+  }));
+}
+let lookUndo = null;
+function applyLook(d) {
+  const set = lookSettings(d);
+  lookUndo = { overlay: s.overlay, overlayStyle: s.overlayStyle, overlayPages: s.overlayPages, textColor: s.textColor, tempColors: s.tempColors, badges: s.badges, textColorAuto: s.textColorAuto };
+  const { positions, slotStyle, ...shared } = set.overlayStyle;
+  const patch = { textColor: set.textColor, textColorAuto: false, tempColors: set.tempColors };
+  if (editPage === 0) {
+    Object.assign(patch, { overlay: set.overlay, overlayStyle: set.overlayStyle });
+    if (d.badges) patch.badges = d.badges;
+  } else {
+    const p = pagesOpt();
+    const pages = p.pages.map((x, k) => (k === editPage - 1 ? set.overlay : x));
+    const free = p.free.map((f, k) => (k === editPage - 1 ? { positions, slotStyle } : f));
+    Object.assign(patch, { overlayPages: { ...p, pages, free }, overlayStyle: { ...Overlay.style(s.overlayStyle), ...shared, positions: Overlay.style(s.overlayStyle).positions, slotStyle: Overlay.style(s.overlayStyle).slotStyle } });
+  }
+  selSlot = null;
+  save('overlay', patch);
+  $('galleryBack').hidden = true;
+  $('galleryUndo').hidden = false;
+}
+$('galleryOpen').onclick = () => {
+  renderGallery();
+  $('galleryBack').hidden = false;
+};
+$('galleryClose').onclick = () => ($('galleryBack').hidden = true);
+$('galleryBack').addEventListener('click', (e) => e.target === $('galleryBack') && ($('galleryBack').hidden = true));
+document.addEventListener('keydown', (e) => e.key === 'Escape' && !$('galleryBack').hidden && ($('galleryBack').hidden = true));
+$('galleryUndo').onclick = () => {
+  if (lookUndo) save('overlay', lookUndo);
+  lookUndo = null;
+  $('galleryUndo').hidden = true;
+};
+
+// ---------- pump screenshot ----------
+$('shotSave').onclick = async () => {
+  const el = $('shotState');
+  $('shotSave').disabled = true;
+  el.textContent = 'Making the image...';
+  try {
+    const d = await api.shotData();
+    const box = document.createElement('div');
+    box.className = 'overlay-preview shot';
+    Object.assign(box.style, Overlay.FONTS[d.font]?.css || {});
+    Object.assign(box.style, { width: '2240px', height: '1080px', border: '0', borderRadius: '0', aspectRatio: 'auto' });
+    if (d.frame) {
+      const img = document.createElement('img');
+      img.src = d.frame;
+      img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover';
+      box.append(img);
+    }
+    box.append(...groupNodes(d.groups));
+    const r = await api.shotSave(box.outerHTML);
+    el.replaceChildren();
+    if (r?.path) {
+      const name = r.path.split(/[\\/]/).pop();
+      const show = Object.assign(document.createElement('a'), { href: '#', textContent: 'Show in folder' });
+      show.onclick = (e) => (e.preventDefault(), api.shotShow(r.path));
+      el.append(`Saved ${name}. `, show);
+    } else if (r?.error) el.textContent = `Couldn't save the image: ${r.error}`;
+  } finally {
+    $('shotSave').disabled = false;
+  }
+};
 
 // ---------- Lumina (case lighting) ----------
 const lumOpts = () => ({ enabled: false, key: '', port: 6750, alerts: true, notifications: true, rules: false, follow: 'off', ...(s.lumina || {}) });
@@ -2883,6 +3003,9 @@ function render() {
   $('fixed').value = s.fan.fixedMode;
   $('fixedVal').textContent = `${s.fan.fixedMode}%`;
   seg($('unit'), s.unit, (v) => save('unit', { unit: v }));
+  $('language').value = s.language || 'auto';
+  $('language').onchange = () => save('language', { language: $('language').value });
+  window.I18NDOM?.setLang(I18N.pickLang(s.language, navigator.languages));
   document.querySelectorAll('.unit').forEach((u) => (u.textContent = unitSym()));
   $('standby').checked = s.standby;
   $('closeToTray').checked = s.closeToTray !== false;
@@ -2990,6 +3113,9 @@ function createMock() {
     pickTextFile: async () => '',
     testNotify: async () => null,
     testLumina: async () => ({ ok: false, error: 'Not in the browser preview' }),
+    shotData: async () => ({ groups: [], font: 'roboto-regular', frame: '' }),
+    shotSave: async () => ({ canceled: true }),
+    shotShow: async () => null,
     notifySettings: async () => null,
     deleteMedia: async () => settings,
     activateProfile: async (id) => (settings = { ...settings, activeProfile: id }),

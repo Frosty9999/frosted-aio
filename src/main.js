@@ -6,6 +6,9 @@ const { CoolerClient } = require('./cooler');
 const { LocalSensors } = require('./sensors-local');
 const { convertMedia, describeMedia } = require('./media');
 const Overlay = require('./overlay');
+const I18N = require('./i18n');
+// Tray menu text in the chosen language ('auto' follows Windows).
+const tr = (text) => I18N.t(text, I18N.pickLang(settings?.language, app.getPreferredSystemLanguages?.() || [app.getLocale()]));
 const { StatsHistory } = require('./history');
 const updater = require('./updater');
 const system = require('./system');
@@ -82,6 +85,7 @@ if (!registering) {
 // ---------- settings ----------
 
 const DEFAULTS = {
+  language: 'auto', // 'auto' follows Windows, or one of I18N.LANGS (the window and tray; the pump stays English)
   unit: 'Celsius',
   screenOn: true,
   brightness: 70,
@@ -1870,13 +1874,13 @@ function buildTrayMenu() {
   tray.setToolTip(status.status === 'connected' ? 'Frosted-AIO · cooler connected' : 'Frosted-AIO · not connected');
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: 'Open Frosted-AIO', click: showWindow },
+      { label: tr('Open Frosted-AIO'), click: showWindow },
       ...(updateState.phase === 'available'
-        ? [{ label: `Update to ${updateState.version}…`, click: () => { showWindow(); win?.webContents.send('show-view', 'settings'); } }]
+        ? [{ label: tr(`Update to ${updateState.version}…`), click: () => { showWindow(); win?.webContents.send('show-view', 'settings'); } }]
         : []),
       { type: 'separator' },
       {
-        label: 'Profile',
+        label: tr('Profile'),
         submenu: settings.profiles.map((p) => ({
           label: p.name.replace(/&/g, '&&'),
           type: 'radio',
@@ -1884,11 +1888,11 @@ function buildTrayMenu() {
           click: () => activateProfile(p.id, 'manual')
         }))
       },
-      { label: 'Pump screen on', type: 'checkbox', checked: settings.screenOn, click: (item) => actions.screen(item.checked) },
-      { label: 'Night mode', type: 'checkbox', checked: nightState().active, click: () => actions.toggleNight() },
-      { label: 'Fan boost (100%)', type: 'checkbox', checked: fanBoost, click: (item) => actions.fanBoost(item.checked) },
+      { label: tr('Pump screen on'), type: 'checkbox', checked: settings.screenOn, click: (item) => actions.screen(item.checked) },
+      { label: tr('Night mode'), type: 'checkbox', checked: nightState().active, click: () => actions.toggleNight() },
+      { label: tr('Fan boost (100%)'), type: 'checkbox', checked: fanBoost, click: (item) => actions.fanBoost(item.checked) },
       { type: 'separator' },
-      { label: 'Quit', click: quitApp }
+      { label: tr('Quit'), click: quitApp }
     ])
   );
 }
@@ -1907,6 +1911,76 @@ ipcMain.handle('fileText:pick', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Text file to show', properties: ['openFile'], filters: [{ name: 'Text files', extensions: ['txt', 'log', 'csv', 'md', 'json'] }, { name: 'All files', extensions: ['*'] }] });
   return r.canceled ? '' : r.filePaths[0] || '';
 });
+// ---------- pump screenshot ----------
+// The video frame (from the local copy of what's on the screen) plus exactly the label groups the cooler
+// draws, rendered at 2240x1080 in a hidden window and saved as a PNG.
+
+async function grabFrame() {
+  const tmp = app.getPath('temp');
+  const one = async (fileName, w, out) => {
+    const srcFile = fileName && (localPreview(fileName) || thumbFor(fileName));
+    if (!srcFile) return false;
+    try {
+      fs.unlinkSync(out);
+    } catch {
+      /* not there */
+    }
+    const tail = ['-i', srcFile, '-frames:v', '1', '-vf', `scale=${w}:1080,setsar=1`, '-q:v', '2', out];
+    const still = /\.(png|jpe?g|bmp|webp)$/i.test(srcFile);
+    await runFfmpeg(['-y', '-v', 'error', ...(still ? [] : ['-ss', '1']), ...tail]);
+    if (!fs.existsSync(out) && !still) await runFfmpeg(['-y', '-v', 'error', ...tail]);
+    return fs.existsSync(out);
+  };
+  const out = path.join(tmp, `frosted-shot-${Date.now()}.jpg`);
+  if (settings.layout === 'dual') {
+    const l = path.join(tmp, 'frosted-shot-l.jpg');
+    const r = path.join(tmp, 'frosted-shot-r.jpg');
+    const hasL = await one(settings.splitLeft, 1120, l);
+    const hasR = await one(settings.splitRight, 1120, r);
+    if (hasL && hasR) await runFfmpeg(['-y', '-v', 'error', '-i', l, '-i', r, '-filter_complex', 'hstack', '-q:v', '2', out]);
+    else if (hasL || hasR) await runFfmpeg(['-y', '-v', 'error', '-i', hasL ? l : r, '-vf', 'pad=2240:1080:' + (hasL ? 0 : 1120) + ':0', '-q:v', '2', out]);
+  } else await one(settings.media, 2240, out);
+  return fs.existsSync(out) ? out : null;
+}
+ipcMain.handle('shot:data', async () => {
+  const frame = await grabFrame();
+  return {
+    groups: runConfig().labelGroups,
+    font: Overlay.style(overlaySettings().overlayStyle).font,
+    frame: frame ? require('url').pathToFileURL(frame).href : ''
+  };
+});
+ipcMain.handle('shot:save', async (_e, html) => {
+  const tmpHtml = path.join(app.getPath('temp'), 'frosted-shot.html');
+  const base = require('url').pathToFileURL(path.join(__dirname, 'renderer') + path.sep).href;
+  fs.writeFileSync(tmpHtml, `<!doctype html><html><head><meta charset="utf-8"><base href="${base}"><link rel="stylesheet" href="styles.css">` +
+    '<style>html,body{margin:0;padding:0;background:#000;overflow:hidden;width:2240px;height:1080px}</style></head><body>' + String(html) + '</body></html>');
+  const w = new BrowserWindow({ show: false, width: 2240, height: 1080, useContentSize: true, webPreferences: { offscreen: true, sandbox: true } });
+  try {
+    await w.loadFile(tmpHtml);
+    await w.webContents.executeJavaScript('document.fonts.ready.then(() => Promise.all([...document.images].map((i) => i.decode().catch(() => 0)))).then(() => new Promise((r) => setTimeout(r, 400)))');
+    let img = await w.webContents.capturePage({ x: 0, y: 0, width: 2240, height: 1080 });
+    const sz = img.getSize();
+    if (sz.width !== 2240) img = img.resize({ width: 2240, height: 1080, quality: 'best' });
+    const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '.');
+    const r = uiTest && process.env.FROSTED_SHOT ? { filePath: process.env.FROSTED_SHOT } : await dialog.showSaveDialog(win, { title: 'Save pump screenshot', defaultPath: path.join(app.getPath('pictures'), `Frosted-AIO ${stamp}.png`), filters: [{ name: 'PNG image', extensions: ['png'] }] });
+    if (r.canceled || !r.filePath) return { canceled: true };
+    fs.writeFileSync(r.filePath, img.toPNG());
+    log('screenshot saved:', r.filePath, sz);
+    return { path: r.filePath };
+  } catch (e) {
+    log('screenshot failed:', e.message);
+    return { error: e.message };
+  } finally {
+    w.destroy();
+    try {
+      fs.unlinkSync(tmpHtml);
+    } catch {
+      /* gone */
+    }
+  }
+});
+ipcMain.handle('shot:show', (_e, p) => p && fs.existsSync(p) && shell.showItemInFolder(p));
 ipcMain.handle('lumina:test', async () => {
   luminaWait = 0;
   const st = await luminaCall((c) => c.state());
@@ -2028,6 +2102,7 @@ function changeSettings(section, patch, { notify = false } = {}) {
     const port = Number(patch.remote.port);
     patch = { ...patch, remote: { ...settings.remote, enabled: !!patch.remote.enabled, port: Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : settings.remote.port } };
   }
+  if ('language' in patch) patch = { ...patch, language: I18N.LANGS.includes(patch.language) ? patch.language : 'auto' };
   if (patch.colorRules) patch = { ...patch, colorRules: Overlay.ruleOptions(patch.colorRules) };
   if (patch.numberFormats) {
     const clean = {};

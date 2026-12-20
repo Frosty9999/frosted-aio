@@ -46,6 +46,11 @@ software is needed or included.
 - **Colour rules:** any stat's number turns a colour above or below a limit, like GPU usage red above 90%.
 - **Number formats:** decimals and units per stat, like GHz instead of MHz or Mbps instead of MB/s.
 - **Text from a file:** a stat that shows the first line of any text file, re-read every second.
+- **Layout gallery:** six ready-made looks (Classic, Minimal, Gamer, Big temps, Clock only, Streamer), each shown live
+  with your own stats. One click applies it, and Undo look puts your old layout back.
+- **Save a pump screenshot:** saves exactly what the pump shows, video frame and stats, as a 2240×1080 PNG.
+- **Languages:** English, Spanish, French, German and Portuguese. Follows Windows' language, or pick one in Settings.
+  Text on the pump screen stays in English.
 - **Case lighting with Lumina:** your case lights flash red during temperature alerts and when the pump stops, flash with
   notifications and colour rules, and can follow the video's or the text's colour. Uses Lumina's local API with a key you make in Lumina.
 - **Match video:** picks a readable text colour from the video on the screen, and can keep doing it when the video changes.

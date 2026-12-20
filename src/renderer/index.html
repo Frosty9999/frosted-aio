@@ -197,6 +197,10 @@
         <div class="overlay-editor">
           <div class="overlay-main">
             <div class="overlay-preview" id="overlayPreview"></div>
+            <div class="preview-tools">
+              <button class="ghost small" id="shotSave" title="Save exactly what the pump shows as a 2240×1080 image">Save image</button>
+              <span class="hint inline" id="shotState"></span>
+            </div>
             <div class="sel-bar" id="selBar" hidden>
               <span class="sensor-tag" id="selName">Stat</span>
               <span class="color-label">Colour</span>
@@ -240,6 +244,8 @@
                   <button data-v="row">Bottom row</button>
                   <button data-v="free">Free</button>
                 </div>
+                <button class="ghost small" id="galleryOpen" title="Ready-made looks">Gallery</button>
+                <button class="ghost small" id="galleryUndo" hidden>Undo look</button>
               </div>
               <div class="style-cell">
                 <span class="color-label">Font</span>
@@ -682,6 +688,17 @@
         <h2>Settings</h2>
         <div class="list">
           <div class="item">
+            <div><b>Language</b><p>Text on the pump screen stays in English.</p></div>
+            <select id="language">
+              <option value="auto">Follow Windows</option>
+              <option value="en" data-no-i18n>English</option>
+              <option value="es" data-no-i18n>Español</option>
+              <option value="fr" data-no-i18n>Français</option>
+              <option value="de" data-no-i18n>Deutsch</option>
+              <option value="pt" data-no-i18n>Português</option>
+            </select>
+          </div>
+          <div class="item">
             <div><b>Temperature unit</b><p>Used here and on the cooler screen.</p></div>
             <div class="seg" id="unit">
               <button data-v="Celsius">°C</button>
@@ -774,8 +791,16 @@
     </main>
   </div>
 
-  <script src="../overlay.js"></script>
-  <script src="app.js"></script>
+  <div class="crop-back" id="galleryBack" hidden>
+    <div class="crop-box gallery-box" role="dialog" aria-modal="true" aria-labelledby="galleryTitle">
+      <div class="crop-head">
+        <b id="galleryTitle">Layout gallery</b>
+        <span class="hint inline" id="galleryInfo"></span>
+      </div>
+      <div class="gallery-grid" id="galleryGrid"></div>
+      <div class="crop-actions"><button class="ghost" id="galleryClose">Close</button></div>
+    </div>
+  </div>
   <div class="crop-back" id="cropBack" hidden>
     <div class="crop-box" role="dialog" aria-modal="true" aria-labelledby="cropTitle">
       <div class="crop-head">
@@ -810,5 +835,10 @@
       </div>
     </div>
   </div>
+  <script src="../overlay.js"></script>
+  <script src="../i18n-dict.js"></script>
+  <script src="../i18n.js"></script>
+  <script src="i18n-dom.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>
