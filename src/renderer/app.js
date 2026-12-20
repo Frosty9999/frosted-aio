@@ -130,6 +130,7 @@ api.onStats((st) => {
   showAlerts(st);
   if (s) showMicState(st);
   if (s) showLiveExtras(st);
+  if (s) showLuminaState(st);
   if (s && !$('streamCell').hidden) showStreamHint(st);
   if (s && (st.page ?? 0) !== livePage) {
     livePage = st.page ?? 0;
@@ -1950,6 +1951,54 @@ function showNotifyHint(st) {
   el.classList.toggle('was-warn', !!blocked);
 }
 
+// ---------- Lumina (case lighting) ----------
+const lumOpts = () => ({ enabled: false, key: '', port: 6750, alerts: true, notifications: true, rules: false, follow: 'off', ...(s.lumina || {}) });
+const saveLum = (patch) => save('lumina', { lumina: { ...lumOpts(), ...patch } });
+let lumTestMsg = '';
+function renderLumina() {
+  const o = lumOpts();
+  $('lumOn').checked = o.enabled;
+  $('lumCard').hidden = !o.enabled;
+  if (document.activeElement !== $('lumKey')) $('lumKey').value = o.key;
+  if (document.activeElement !== $('lumPort')) $('lumPort').value = String(o.port);
+  $('lumAlerts').checked = o.alerts;
+  $('lumNotify').checked = o.notifications;
+  $('lumRules').checked = o.rules;
+  seg($('lumFollow'), o.follow, (v) => saveLum({ follow: v }));
+  showLuminaState(lastStats);
+}
+function showLuminaState(st) {
+  const o = lumOpts();
+  const el = $('lumState');
+  const l = st?.lumina;
+  el.classList.toggle('warn', l?.ok === false);
+  el.textContent = !o.key ? '' : lumTestMsg || (l?.ok === true ? 'Connected' : l?.ok === false ? l.error : '');
+  const c = o.follow === 'video' ? st?.autoTextColor || null : o.follow === 'text' ? shownTextColor() : null;
+  $('lumSwatch').hidden = !c;
+  if (c) $('lumSwatch').style.background = c;
+}
+$('lumOn').onchange = (e) => saveLum({ enabled: e.target.checked });
+$('lumAlerts').onchange = (e) => saveLum({ alerts: e.target.checked });
+$('lumNotify').onchange = (e) => saveLum({ notifications: e.target.checked });
+$('lumRules').onchange = (e) => saveLum({ rules: e.target.checked });
+$('lumPort').onchange = (e) => saveLum({ port: Number(e.target.value) });
+{
+  let t;
+  $('lumKey').oninput = (e) => {
+    clearTimeout(t);
+    lumTestMsg = '';
+    t = setTimeout(() => saveLum({ key: e.target.value.trim() }), 700);
+  };
+}
+$('lumTest').onclick = async () => {
+  lumTestMsg = 'Testing...';
+  showLuminaState(lastStats);
+  const r = await api.testLumina?.();
+  lumTestMsg = !r ? '' : r.ok ? `Connected: ${r.profile || 'Lumina'}${r.effect ? ` · ${r.effect}` : ''}. Your lights should pulse teal.` : r.error;
+  showLuminaState(lastStats);
+  $('lumState').classList.toggle('warn', !!r && !r.ok);
+};
+
 // ---------- cooling ----------
 
 const W = 640, H = 300, PAD = { l: 44, r: 16, t: 16, b: 30 };
@@ -2845,6 +2894,7 @@ function render() {
   renderAlerts();
   renderProfiles();
   renderHotkeys();
+  renderLumina();
   renderTopChips();
   drawCurve();
 }
@@ -2939,6 +2989,7 @@ function createMock() {
     videoColor: async () => '#8fd0ff',
     pickTextFile: async () => '',
     testNotify: async () => null,
+    testLumina: async () => ({ ok: false, error: 'Not in the browser preview' }),
     notifySettings: async () => null,
     deleteMedia: async () => settings,
     activateProfile: async (id) => (settings = { ...settings, activeProfile: id }),

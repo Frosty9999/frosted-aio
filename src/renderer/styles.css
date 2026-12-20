@@ -714,3 +714,12 @@ button.primary:hover { filter: brightness(1.08); }
 .notify-card .hint.warn { color: #f5c26b; }
 .notify-card .hint a { color: inherit; text-decoration: underline; }
 .fold-card[hidden] { display: none; }
+
+/* Case lighting (Lumina). */
+.lumina-card { margin-top: 10px; display: flex; flex-direction: column; gap: 12px; }
+.lumina-card .hint { margin: 0; }
+.lum-key, .lum-follow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lum-key .text-in { flex: 1 1 260px; }
+.lum-key .warn { color: #f5c26b; }
+.lum-opts { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.lum-swatch { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: inline-block; }

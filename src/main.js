@@ -10,6 +10,7 @@ const { StatsHistory } = require('./history');
 const updater = require('./updater');
 const system = require('./system');
 const Profiles = require('./profiles');
+const { LuminaClient, ledColor } = require('./lumina');
 const Backup = require('./backup');
 const { RemoteServer, lanAddresses, newPin } = require('./remote');
 const { FpsMeter, batteryLevels } = require('./fps');
@@ -118,6 +119,11 @@ const DEFAULTS = {
   fileText: { path: '', title: '' },
   // Windows notifications flash on the pump screen for `seconds`: from every app (all) or the apps chosen.
   // known: apps seen sending notifications (for the list to choose from). body: also show the message text.
+  // Lumina (the RGB app): its local API on `port` with a key made in Lumina. alerts: flash red during temperature
+  // alerts and when the pump stops. notifications: flash with the notification banner. rules: a short pulse
+  // when a colour rule kicks in. follow: 'off' | 'video' | 'text' sets the lights to that colour (replacing
+  // Lumina's effect); restoreProfile is the Lumina profile put back when follow is turned off.
+  lumina: { enabled: false, key: '', port: 6750, alerts: true, notifications: true, rules: false, follow: 'off', restoreProfile: '' },
   notifyBanner: { enabled: false, all: false, apps: [], known: [], seconds: 6, placement: 'top', body: false, color: '#2d6cdf' },
   badges: { cpu: true, gpu: true }, // CPU/GPU name pills at the top of the screen, like KANALI
   overlayStyle: { font: 'roboto-regular', size: 100, preset: 'columns', titles: true },
@@ -207,7 +213,7 @@ function loadSettings(from) {
   settings = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
   // Grouped settings: fill in any options added since the file was saved.
-  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek', 'gameSummary', 'fileText', 'notifyBanner']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
+  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek', 'gameSummary', 'fileText', 'notifyBanner', 'lumina']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
@@ -413,6 +419,7 @@ function nextNotification() {
   clearTimeout(notifTimer);
   notifShown = notifQueue.shift() || null;
   overlayNow();
+  if (notifShown && settings.lumina.notifications) luminaFlash(settings.notifyBanner.color, 'pulse', Math.min(4, Number(settings.notifyBanner.seconds) || 4));
   if (notifShown) notifTimer = setTimeout(nextNotification, Math.max(2, Math.min(30, Number(settings.notifyBanner.seconds) || 6)) * 1000);
 }
 
@@ -472,7 +479,89 @@ function updateRuleColors() {
       next[k] = ruleShown[k];
     }
   }
+  for (const [k, c] of Object.entries(next)) {
+    if (c !== null && c !== undefined && c !== ruleShown[k] && k in ruleShown && settings.lumina.rules) luminaFlash('#' + c.toString(16).padStart(6, '0'), 'pulse', 3);
+  }
   ruleShown = next;
+}
+
+// ---------- Lumina (case lighting) ----------
+
+let lumina = null;
+let luminaStatus = { ok: null, error: '' }; // ok: true / false / null (not tried yet)
+let luminaWait = 0; // after a failure, leave Lumina alone until then
+let luminaAlertAt = 0;
+let luminaFollowSent = '';
+function luminaClient() {
+  const o = settings.lumina;
+  if (!o.enabled || !o.key) return null;
+  if (!lumina || lumina.port !== o.port || lumina.key !== o.key) lumina = new LuminaClient({ port: o.port, key: o.key, log });
+  return lumina;
+}
+function luminaCall(fn) {
+  const c = luminaClient();
+  if (!c || Date.now() < luminaWait) return Promise.resolve(null);
+  return fn(c)
+    .then((r) => {
+      if (luminaStatus.ok !== true) luminaStatus = { ok: true, error: '' };
+      return r;
+    })
+    .catch((e) => {
+      const msg = e.code === 'auth' ? 'Lumina turned down the key. Make a new one in Lumina (Settings › Lumina API).'
+        : e.code === 'readonly' ? 'That key is read-only. Make a control key in Lumina.'
+        : e.code === 'offline' ? "Lumina isn't running, or its API is turned off." : e.message;
+      if (luminaStatus.error !== msg) log('lumina:', msg);
+      luminaStatus = { ok: false, error: msg };
+      luminaWait = Date.now() + 15000;
+      return null;
+    });
+}
+const luminaFlash = (color, pattern, seconds) => luminaCall((c) => c.flash(color, pattern, seconds));
+// The colour the lights follow: the video's, or the overlay's text colour.
+function luminaFollowColor() {
+  const f = settings.lumina.follow;
+  if (f === 'video') return videoColor() || null;
+  if (f === 'text') return normalHex(overlaySettings().textColor);
+  return null;
+}
+const normalHex = (h) => (/^#[0-9a-f]{6}$/i.test(h || '') ? h.toLowerCase() : null);
+// Every second: alert flashes (short, repeated, so they stop soon after the alert ends) and the follow colour.
+function luminaTick() {
+  const o = settings.lumina;
+  if (!o.enabled || !o.key) return;
+  const alerts = alertActive();
+  if (o.alerts && alerts.length && Date.now() - luminaAlertAt >= 5000) {
+    luminaAlertAt = Date.now();
+    luminaFlash('#ff1e1e', alerts.includes('PUMP') ? 'strobe' : 'pulse', 5);
+  }
+  if (o.follow !== 'off') {
+    const c = luminaFollowColor();
+    const led = c && ledColor(c);
+    if (led && led !== luminaFollowSent) {
+      luminaFollowSent = led;
+      luminaCall((cl) => cl.action({ type: 'color', hex: led })).then((r) => r === null && (luminaFollowSent = ''));
+    }
+  }
+}
+// Follow turned on: remember Lumina's profile. Turned off (or Lumina sync off): put that profile back.
+async function luminaFollowChanged(before, after) {
+  const was = before.enabled && before.follow !== 'off';
+  const now = after.enabled && after.follow !== 'off';
+  if (!was && now) {
+    luminaFollowSent = '';
+    const st = await luminaCall((c) => c.state());
+    if (st?.profile?.id) {
+      settings.lumina = { ...settings.lumina, restoreProfile: st.profile.id };
+      saveSettings();
+    }
+  } else if (was && !now && before.restoreProfile) {
+    lumina = new LuminaClient({ port: before.port, key: before.key, log });
+    luminaWait = 0;
+    await luminaCall((c) => c.action({ type: 'profile', id: before.restoreProfile }));
+    lumina = null;
+    settings.lumina = { ...settings.lumina, restoreProfile: '' };
+    saveSettings();
+  }
 }
 
 // ---------- text colour from the video ----------
@@ -1265,6 +1354,7 @@ async function tick() {
     bridge.requestCoolerStatus();
   }
   checkAlerts();
+  luminaTick();
   trackSession();
   if (bridge?.device) {
     applyFan();
@@ -1283,7 +1373,7 @@ async function tick() {
 const liveStats = () => ({
   ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost,
   micMuted, locked: lockedNow(), stream: streamInfo, summary: summaryShown(), game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
-  peeking: peekPage !== null, fileText: fileTextState, notifyStatus: notifStatus, autoTextColor: settings.textColorAuto ? videoColor() : null, ruleColors: ruleShown,
+  peeking: peekPage !== null, lumina: luminaStatus, fileText: fileTextState, notifyStatus: notifStatus, autoTextColor: settings.textColorAuto ? videoColor() : null, ruleColors: ruleShown,
   fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: peekPage ?? pageIndex, tempSteps, fanTune: fanTuner?.state || null
 });
 
@@ -1817,6 +1907,14 @@ ipcMain.handle('fileText:pick', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Text file to show', properties: ['openFile'], filters: [{ name: 'Text files', extensions: ['txt', 'log', 'csv', 'md', 'json'] }, { name: 'All files', extensions: ['*'] }] });
   return r.canceled ? '' : r.filePaths[0] || '';
 });
+ipcMain.handle('lumina:test', async () => {
+  luminaWait = 0;
+  const st = await luminaCall((c) => c.state());
+  win?.webContents.send('stats', liveStats());
+  if (!st) return { ok: false, error: luminaStatus.error || 'Turn Lumina sync on and paste a key first.' };
+  await luminaFlash('#7dd3c0', 'pulse', 2);
+  return { ok: true, profile: st.profile?.name || '', effect: st.current?.effectName || '' };
+});
 ipcMain.handle('notify:settings', () => shell.openExternal('ms-settings:privacy-notifications'));
 ipcMain.handle('notify:test', () => onNotification({ app: 'Frosted-AIO', title: 'Test notification', body: 'This is how a notification looks on the pump screen.' }, true));
 ipcMain.handle('media:add', (_e, target, edit) => addMedia(target, edit));
@@ -1942,6 +2040,18 @@ function changeSettings(section, patch, { notify = false } = {}) {
     patch = { ...patch, numberFormats: clean };
   }
   if (patch.fileText) patch = { ...patch, fileText: { path: String(patch.fileText.path || '').slice(0, 500), title: String(patch.fileText.title || '').slice(0, 24) } };
+  if (patch.lumina) {
+    const l = { ...settings.lumina, ...patch.lumina };
+    l.key = String(l.key || '').trim().slice(0, 200);
+    l.port = Math.max(1, Math.min(65535, Math.round(Number(l.port) || 6750)));
+    if (!['off', 'video', 'text'].includes(l.follow)) l.follow = 'off';
+    for (const k of ['enabled', 'alerts', 'notifications', 'rules']) l[k] = !!l[k];
+    const before = settings.lumina;
+    patch = { ...patch, lumina: l };
+    luminaStatus = { ok: null, error: '' };
+    luminaWait = 0;
+    setTimeout(() => luminaFollowChanged(before, settings.lumina), 0);
+  }
   if (patch.notifyBanner) {
     const n = { ...settings.notifyBanner, ...patch.notifyBanner };
     n.apps = (Array.isArray(n.apps) ? n.apps : []).map(String).slice(0, 40);
@@ -2564,6 +2674,9 @@ app.whenReady().then(() => {
       if (process.env.FROSTED_LOCKED) locked = true;
       haveTemp = true;
       checkAlerts();
+      updateRuleColors();
+      readFileText();
+      luminaTick();
       win?.webContents.send('stats', { ...liveStats(), fanPower: 40 });
     }, 1000);
     return log('UI test mode: not connecting to the cooler');

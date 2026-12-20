@@ -574,6 +574,40 @@
             <label class="alert-limit">Port <input type="number" class="num wide" id="remotePort" min="1024" max="65535" /></label>
           </div>
         </div>
+
+        <h4>Case lighting (Lumina)</h4>
+        <div class="list tight">
+          <div class="item">
+            <div><b>Let Frosted-AIO light up your case</b><p>Your lights flash red during temperature alerts and when the pump stops, flash with
+              notifications, and can take on the pump screen's colour. Uses Lumina's own API on this PC.</p></div>
+            <label class="switch"><input type="checkbox" id="lumOn" /><span></span></label>
+          </div>
+        </div>
+        <div class="card lumina-card" id="lumCard" hidden>
+          <div class="lum-key">
+            <span class="color-label">API key</span>
+            <input type="password" class="text-in" id="lumKey" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Paste a control key from Lumina" />
+            <button class="ghost small" id="lumTest">Test</button>
+            <span class="hint inline" id="lumState"></span>
+          </div>
+          <p class="hint">In Lumina, open <b>Settings › Lumina API</b>, turn it on and make a <b>control</b> key for this PC, then paste it here.</p>
+          <div class="lum-opts">
+            <label class="check"><input type="checkbox" id="lumAlerts" /><span>Flash red during alerts</span></label>
+            <label class="check"><input type="checkbox" id="lumNotify" /><span>Flash with the notification banner</span></label>
+            <label class="check"><input type="checkbox" id="lumRules" /><span>Pulse when a colour rule kicks in</span></label>
+          </div>
+          <div class="lum-follow">
+            <span class="color-label">Lights follow</span>
+            <div class="seg" id="lumFollow">
+              <button data-v="off">Lumina's effect</button>
+              <button data-v="video">The video</button>
+              <button data-v="text">The text colour</button>
+            </div>
+            <span class="lum-swatch" id="lumSwatch" hidden></span>
+          </div>
+          <p class="hint" id="lumFollowHint">Following a colour replaces Lumina's effect. Your Lumina profile comes back when you pick "Lumina's effect" again.</p>
+          <label class="alert-limit">Port <input type="number" class="num wide" id="lumPort" min="1" max="65535" /></label>
+        </div>
       </section>
 
       <!-- HISTORY -->

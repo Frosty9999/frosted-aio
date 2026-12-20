@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('kanali', {
   videoColor: () => ipcRenderer.invoke('media:color'),
   pickTextFile: () => ipcRenderer.invoke('fileText:pick'),
   testNotify: () => ipcRenderer.invoke('notify:test'),
+  testLumina: () => ipcRenderer.invoke('lumina:test'),
   notifySettings: () => ipcRenderer.invoke('notify:settings'),
   addMedia: (target, edit) => ipcRenderer.invoke('media:add', target, edit),
   gamesList: () => ipcRenderer.invoke('games:list'),

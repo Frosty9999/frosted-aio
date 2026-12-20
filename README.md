@@ -46,6 +46,8 @@ software is needed or included.
 - **Colour rules:** any stat's number turns a colour above or below a limit, like GPU usage red above 90%.
 - **Number formats:** decimals and units per stat, like GHz instead of MHz or Mbps instead of MB/s.
 - **Text from a file:** a stat that shows the first line of any text file, re-read every second.
+- **Case lighting with Lumina:** your case lights flash red during temperature alerts and when the pump stops, flash with
+  notifications and colour rules, and can follow the video's or the text's colour. Uses Lumina's local API with a key you make in Lumina.
 - **Match video:** picks a readable text colour from the video on the screen, and can keep doing it when the video changes.
 - **Keyboard shortcuts:** system-wide keys for screen on/off, next profile, night mode, fan boost, brightness,
   play/pause, peeking at a stat page for a few seconds, and each profile.
