@@ -1252,6 +1252,7 @@ function renderOverlay() {
   renderRules();
   renderFormats();
   renderNotify();
+  renderDownloads();
   renderSelBar(st);
   renderStream();
   renderMic();
@@ -1463,7 +1464,7 @@ function renderOverlayPreview(color = shownTextColor()) {
   const shownSettings = { ...Overlay.withPage({ ...s, overlayPages: { ...pagesOpt(), enabled: true } }, editPage), textColor: color };
   if (lastStats?.alerts?.length && s.alerts?.redText) Object.assign(shownSettings, { tempColors: { enabled: false }, colorRules: [] });
   const battery = lastStats ? lastStats.battery : { name: 'Xbox Wireless Controller', level: 64 };
-  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [], summary: lastStats?.summary || null, clock: s.clockFormat, smart: s.smartItems,
+  const groups = Overlay.groups(shownSettings, stats, { unit: s.unit, customText: s.customText, now: new Date(), nowPlaying: previewTrack(), battery, tempSteps: lastStats?.tempSteps, micMuted: lastStats?.micMuted, banners: lastStats?.banners || [], download: lastStats?.downloads?.[0] || null, summary: lastStats?.summary || null, clock: s.clockFormat, smart: s.smartItems,
     formats: s.numberFormats, fileText: lastStats ? lastStats.fileText : { title: 'notes', text: 'First line of the file' }, ruleColors: lastStats?.ruleColors });
   const free = st.preset === 'free' && !lastStats?.summary;
   box.classList.toggle('free', free);
@@ -1796,6 +1797,7 @@ $('fileBrowse').onclick = async () => {
 function showLiveExtras(st) {
   if (!$('fileTextCell').hidden) $('fileNow').textContent = !s.fileText?.path ? 'Shows the first line, read every second.' : st?.fileText ? `Now: ${st.fileText.text}` : '';
   showNotifyHint(st);
+  showDownloads(st);
 }
 
 // ---------- colour rules ----------
@@ -1894,7 +1896,7 @@ function renderFormats() {
     un.onchange = () => set(name, { unit: un.value });
     const ex = document.createElement('span');
     ex.className = 'hint inline format-example';
-    const v = Overlay.read(name, lastStats ? { ...PREVIEW_STATS, ...lastStats } : PREVIEW_STATS, { unit: s.unit, formats: s.numberFormats, smart: s.smartItems, battery: lastStats?.battery });
+    const v = Overlay.read(name, lastStats ? { ...PREVIEW_STATS, ...lastStats } : PREVIEW_STATS, { unit: s.unit, formats: s.numberFormats, smart: s.smartItems, battery: lastStats?.battery, download: lastStats?.downloads?.[0] || null });
     ex.textContent = `${v.value}${v.unit ? ' ' + v.unit : ''}`;
     row.append(tag, dec, un, ex);
     return row;
@@ -1929,6 +1931,36 @@ function renderNotify() {
     })
     : [Object.assign(document.createElement('span'), { className: 'hint inline', textContent: 'No apps yet: they appear here after their first notification.' })]));
   showNotifyHint(lastStats);
+}
+function renderDownloads() {
+  const o = { enabled: false, steam: true, windows: true, placement: 'bottom', done: true, color: '#2d6cdf', ...(s.downloads || {}) };
+  const saveDl = (patch) => save('downloads', { downloads: { ...o, ...patch } });
+  $('dlOn').checked = o.enabled;
+  for (const id of ['dlPlacement', 'dlSteamWrap', 'dlWindowsWrap', 'dlDoneWrap', 'dlColorWrap']) $(id).hidden = !o.enabled;
+  seg($('dlPlacement'), o.placement, (v) => saveDl({ placement: v }));
+  $('dlSteam').checked = o.steam;
+  $('dlSteam').onchange = (e) => saveDl({ steam: e.target.checked });
+  $('dlWindows').checked = o.windows;
+  $('dlWindows').onchange = (e) => saveDl({ windows: e.target.checked });
+  $('dlDone').checked = o.done;
+  $('dlDone').onchange = (e) => saveDl({ done: e.target.checked });
+  if (document.activeElement !== $('dlColor')) $('dlColor').value = o.color;
+  $('dlColorWrap').style.background = o.color;
+  $('dlColor').oninput = (e) => ($('dlColorWrap').style.background = e.target.value);
+  $('dlColor').onchange = (e) => saveDl({ color: e.target.value.toLowerCase() });
+  showDownloads(lastStats);
+}
+$('dlOn').onchange = (e) => save('downloads', { downloads: { ...(s.downloads || {}), enabled: e.target.checked } });
+// What's downloading right now, under the card.
+function showDownloads(st) {
+  const el = $('dlState');
+  const list = st?.downloads || [];
+  const on = s?.downloads?.enabled || Overlay.allPages(s || {}).some((p) => p.includes('Download Progress'));
+  el.hidden = !on;
+  if (!on) return;
+  el.textContent = list.length
+    ? list.map((d) => `${d.name}: ${d.percent}%`).join(' · ')
+    : 'Nothing downloading right now.';
 }
 $('nbOn').onchange = (e) => save('notifyBanner', { notifyBanner: { ...(s.notifyBanner || {}), enabled: e.target.checked } });
 $('nbTest').onclick = () => api.testNotify?.();

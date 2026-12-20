@@ -369,6 +369,25 @@
                 the title. Apps show up in the list once they've sent a notification.</p>
             </div>
 
+            <div class="np-card mic-card dl-card">
+              <div class="np-row">
+                <span class="color-label">Download progress</span>
+                <label class="switch small"><input type="checkbox" id="dlOn" /><span></span></label>
+                <div class="seg" id="dlPlacement">
+                  <button data-v="top">Top</button>
+                  <button data-v="center">Middle</button>
+                  <button data-v="bottom">Bottom</button>
+                </div>
+                <label class="check" id="dlSteamWrap"><input type="checkbox" id="dlSteam" /><span>Steam</span></label>
+                <label class="check" id="dlWindowsWrap"><input type="checkbox" id="dlWindows" /><span>Windows Update</span></label>
+                <label class="check" id="dlDoneWrap"><input type="checkbox" id="dlDone" /><span>Say when a game is ready</span></label>
+                <label class="mini-swatch" title="Bar colour" id="dlColorWrap"><input type="color" id="dlColor" /></label>
+              </div>
+              <p class="hint" id="dlState"></p>
+              <p class="hint">While a Steam game or Windows Update downloads, a bar on the pump screen shows how far along it is, the speed and the
+                time left. Add the "Download %" stat to show it on a page instead.</p>
+            </div>
+
             <div class="np-card mic-card">
               <div class="np-row">
                 <span class="color-label">Mic muted banner</span>

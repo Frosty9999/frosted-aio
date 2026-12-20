@@ -239,6 +239,15 @@
       return f ? { title: f.title || 'File', value: f.text || ' ', unit: '' } : { title: 'File', value: '--', unit: '' };
     }
   };
+  // The biggest download in progress (Steam game or Windows Update), from main.js's downloads.js as ctx.download.
+  ITEMS['Download Progress'] = {
+    short: 'Download %',
+    title: 'Download',
+    get: (_s, c) => {
+      const d = c.download;
+      return d ? { title: String(d.name).slice(0, 22), value: String(d.percent), unit: '%' } : { title: 'Download', value: '--', unit: '' };
+    }
+  };
   // Streaming (main.js fills stats.stream from stream.js).
   const count = (n) => {
     if (n === null || n === undefined || !Number.isFinite(n)) return '--';
@@ -272,7 +281,7 @@
     ['Memory and drive', ['Memory Usage', 'Memory Frequency', 'Disk Usage']],
     ['Cooling', ['Fan Power', 'Fan Speed', 'Pump Speed']],
     ['Gaming', ['FPS', 'Frame Time', 'Game Time']],
-    ['Network and streaming', ['Network Down', 'Network Up', 'Viewers', 'Followers']],
+    ['Network and streaming', ['Network Down', 'Network Up', 'Download Progress', 'Viewers', 'Followers']],
     ['Time', ['Clock', 'Date', 'Uptime']],
     ['Other', ['Custom Text', 'File Text', 'Battery', 'Microphone']],
     ['Any sensor', SENSOR_NAMES],
@@ -280,7 +289,7 @@
   ];
 
   // Items whose title can change while showing (sent with the per-second text).
-  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time', 'Viewers', 'Followers', 'File Text', ...SMART_NAMES];
+  const LIVE_TITLES = ['Clock', 'Date', 'FPS', 'Battery', 'Game Time', 'Viewers', 'Followers', 'File Text', 'Download Progress', ...SMART_NAMES];
   const TEMP_ITEMS = { 'CPU Temperature': 'cpu', 'GPU Temperature': 'gpu' };
   const ITEM_ORDER = Object.keys(ITEMS);
 
@@ -392,12 +401,37 @@
       const y = BANNER_Y[place] + (place === 'bottom' ? -k : k) * 130;
       // wide: a notification (app and title), smaller text across most of the screen.
       const box = b.wide ? { x: 160, w: W - 320, size: 54 } : { x: 620, w: 1000, size: 72 };
+      if (b.progress !== undefined) return progressGroup(b, i, y, font);
       return {
         groupId: 700 + i, groupX: box.x, groupY: y, groupWidth: box.w, groupHeight: 90, textAlign: 'Center', lineGap: 1,
         labels: [{ labelId: 7001 + i * 10, gapLeft: 0, line: 0, textColor: 0xffffff, text: `  ${b.text}  `, textSize: box.size, textFont: font,
           background: 'BackGround_Color', backgroundColor: b.color ?? 0xd93636, gradientColor: 0 }]
       };
     });
+  }
+
+  // A download: its line of text, and under it a bar made of two runs of spaces with coloured backgrounds
+  // (filled and still to go), so it needs no special characters in the cooler's fonts.
+  const BAR_CELLS = 120;
+  const BAR_SIZE = 40;
+  function progressLabels(b, i, font) {
+    const fill = Math.max(1, Math.min(BAR_CELLS - 1, Math.round((BAR_CELLS * (Number(b.progress) || 0)) / 100)));
+    const color = b.color ?? 0x2d6cdf;
+    return [
+      { labelId: 7001 + i * 10, gapLeft: 0, line: 1, textColor: 0xffffff, text: `  ${b.text}  `, textSize: 50, textFont: font, background: 'BackGround_Color', backgroundColor: 0x16181c, gradientColor: 0 },
+      { labelId: 7002 + i * 10, gapLeft: 0, line: 0, textColor: 0xffffff, text: ' '.repeat(fill), textSize: BAR_SIZE, textFont: font, background: 'BackGround_Color', backgroundColor: color, gradientColor: 0 },
+      { labelId: 7003 + i * 10, gapLeft: 0, line: 0, textColor: 0xffffff, text: ' '.repeat(BAR_CELLS - fill), textSize: BAR_SIZE, textFont: font, background: 'BackGround_Color', backgroundColor: 0x3a3f47, gradientColor: 0 }
+    ];
+  }
+  function progressGroup(b, i, y, font) {
+    return { groupId: 700 + i, groupX: 160, groupY: y - 30, groupWidth: W - 320, groupHeight: 150, textAlign: 'Center', lineGap: 14, labels: progressLabels(b, i, font) };
+  }
+  // Per-second text for banners that change while they show (download progress).
+  function bannerUpdates(ctx, font) {
+    return (ctx.banners || []).slice(0, 3).flatMap((b, i) => (b.progress === undefined ? [] : [{
+      groupId: 700 + i,
+      labelTexts: progressLabels(b, i, font).map((l) => ({ labelId: l.labelId, text: l.text }))
+    }]));
   }
 
   // ---------- Now Playing ----------
@@ -765,13 +799,13 @@
     const heat = items.some((n) => TEMP_ITEMS[n.split(':')[1]]) ? tempColors(settings, stats, ctx) : null;
     const rules = ruleOptions(settings.colorRules);
     const ruled = rules.length ? placed(settings.overlay, st).map((p) => ruleFor(read(p.name, stats, ctx), rules, ctx)) : [];
-    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, ruled, (ctx.banners || []).map((b) => b.text + b.placement), ctx.summary ? ctx.summary.id : 0]);
+    return JSON.stringify([visible, visible && o.placement, visible && o.time && np.duration > 0, items, heat, ruled, (ctx.banners || []).map((b) => (b.key || b.text) + b.placement), ctx.summary ? ctx.summary.id : 0]);
   }
 
   /** Per-second text updates for CMD_Update_UIItemText. */
   function updates(settings, stats, ctx) {
-    if (ctx.summary) return []; // the summary card doesn't change while it shows
     const st = style(settings.overlayStyle);
+    if (ctx.summary) return bannerUpdates(ctx, st.font); // the summary card doesn't change while it shows
     const stat = placed(settings.overlay, st).map(({ name, i }) => {
       const id = ids(i);
       const t = padded(read(name, stats, ctx), st);
@@ -785,7 +819,7 @@
     const shadows = st.effect === 'shadow'
       ? stat.map((u) => ({ groupId: u.groupId + SHADOW, labelTexts: u.labelTexts.map((l) => ({ ...l, labelId: l.labelId + SHADOW * 10 })) }))
       : [];
-    return [...shadows, ...stat].concat(npUpdates(settings, ctx));
+    return [...shadows, ...stat].concat(npUpdates(settings, ctx), bannerUpdates(ctx, st.font));
   }
 
   const api = {

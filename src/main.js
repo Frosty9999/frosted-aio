@@ -7,6 +7,7 @@ const { LocalSensors } = require('./sensors-local');
 const { convertMedia, describeMedia } = require('./media');
 const Overlay = require('./overlay');
 const I18N = require('./i18n');
+const { Downloads, speedText, etaText } = require('./downloads');
 // Tray menu text in the chosen language ('auto' follows Windows).
 const tr = (text) => I18N.t(text, I18N.pickLang(settings?.language, app.getPreferredSystemLanguages?.() || [app.getLocale()]));
 const { StatsHistory } = require('./history');
@@ -128,6 +129,8 @@ const DEFAULTS = {
   // when a colour rule kicks in. follow: 'off' | 'video' | 'text' sets the lights to that colour (replacing
   // Lumina's effect); restoreProfile is the Lumina profile put back when follow is turned off.
   lumina: { enabled: false, key: '', port: 6750, alerts: true, notifications: true, rules: false, follow: 'off', restoreProfile: '' },
+  // Download progress on the pump: Steam games and Windows Update, a banner with a bar, and "ready" when a game finishes.
+  downloads: { enabled: false, steam: true, windows: true, placement: 'bottom', done: true, color: '#2d6cdf' },
   notifyBanner: { enabled: false, all: false, apps: [], known: [], seconds: 6, placement: 'top', body: false, color: '#2d6cdf' },
   badges: { cpu: true, gpu: true }, // CPU/GPU name pills at the top of the screen, like KANALI
   overlayStyle: { font: 'roboto-regular', size: 100, preset: 'columns', titles: true },
@@ -217,7 +220,7 @@ function loadSettings(from) {
   settings = { ...DEFAULTS };
   for (const k of Object.keys(DEFAULTS)) if (k in saved) settings[k] = saved[k];
   // Grouped settings: fill in any options added since the file was saved.
-  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek', 'gameSummary', 'fileText', 'notifyBanner', 'lumina']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
+  for (const k of ['badges', 'overlayStyle', 'night', 'history', 'fan', 'nowPlaying', 'updates', 'alerts', 'hotkeys', 'remote', 'tempColors', 'overlayPages', 'battery', 'mic', 'lock', 'display', 'idleVideo', 'drives', 'stream', 'peek', 'gameSummary', 'fileText', 'notifyBanner', 'lumina', 'downloads']) settings[k] = { ...DEFAULTS[k], ...(saved[k] || {}) };
   settings.media = firstFileName(settings.media);
   settings.splitLeft = firstFileName(settings.splitLeft);
   settings.splitRight = firstFileName(settings.splitRight);
@@ -328,7 +331,7 @@ function userConfig() {
 
 const overlayCtx = () => ({
   unit: settings.unit, customText: settings.customText, now: new Date(), nowPlaying, tempSteps, battery: batteryShown(), micMuted, banners: banners(),
-  summary: summaryShown(), clock: settings.clockFormat, smart: settings.smartItems, formats: settings.numberFormats, fileText: fileTextState, ruleColors: ruleShown
+  summary: summaryShown(), clock: settings.clockFormat, smart: settings.smartItems, formats: settings.numberFormats, fileText: fileTextState, ruleColors: ruleShown, download: downloadList[0] || null
 });
 
 // Big warnings drawn over everything: a stopped pump, a muted microphone.
@@ -337,7 +340,47 @@ function banners() {
   if (alertState.pump.active) out.push({ text: 'PUMP STOPPED', placement: 'center', color: 0xd93636 });
   if (settings.mic.banner && micMuted === true) out.push({ text: 'MIC MUTED', placement: settings.mic.placement, color: 0xd93636 });
   if (notifShown) out.push({ text: notifShown.text, placement: settings.notifyBanner.placement, color: parseInt(String(settings.notifyBanner.color).slice(1), 16) || 0x2d6cdf, wide: true });
+  const dl = settings.downloads;
+  if (dl.enabled && downloadReady && Date.now() < downloadReady.until) out.push({ text: downloadReady.text, placement: dl.placement, color: 0x2e9e5b, wide: true });
+  else if (dl.enabled && downloadList[0]) out.push({ key: 'download', text: downloadLine(), placement: dl.placement, color: parseInt(String(dl.color).slice(1), 16) || 0x2d6cdf, progress: downloadList[0].percent });
   return out;
+}
+
+// ---------- download progress (downloads.js) ----------
+
+let downloadWatch = null;
+let downloadList = []; // what's downloading now, biggest first
+let downloadReady = null; // { text, until }: "<game> is ready to play" for a few seconds
+let downloadReadyQueue = [];
+const wantDownloads = () => (settings.downloads.enabled || overlayUses('Download Progress')) && !quitting;
+function applyDownloads() {
+  if (uiTest) return;
+  if (wantDownloads() && (settings.downloads.steam || settings.downloads.windows)) {
+    downloadWatch ||= new Downloads({ log, script: unpackedScript('downloads.ps1') });
+    downloadWatch.start({ steam: settings.downloads.steam, windows: settings.downloads.windows });
+  } else if (downloadWatch?.running) {
+    downloadWatch.stop();
+    downloadList = [];
+  }
+}
+// Every second: the list, and a "ready to play" banner (and a green Lumina pulse) when a game finishes.
+function updateDownloads() {
+  if (downloadWatch?.running) downloadList = downloadWatch.list(stats.network?.down || 0);
+  for (const name of downloadWatch?.takeFinished() || []) {
+    log('downloads: finished', name);
+    if (settings.downloads.done) downloadReadyQueue.push(`${String(name).slice(0, 40)} is ready to play`);
+  }
+  if ((!downloadReady || Date.now() >= downloadReady.until) && downloadReadyQueue.length) {
+    downloadReady = { text: downloadReadyQueue.shift(), until: Date.now() + 8000 };
+    if (settings.lumina.notifications) luminaFlash('#2e9e5b', 'pulse', 4);
+  }
+}
+// "Downloading Enshrouded · 64% · 42 MB/s · 3 min left (+1 more)"
+function downloadLine() {
+  const d = downloadList[0];
+  const name = d.name.length > 30 ? d.name.slice(0, 29) + '…' : d.name;
+  const parts = [`Downloading ${name}`, `${d.percent}%`, speedText(d.speed), etaText(d.eta)].filter(Boolean);
+  return parts.join(' · ') + (downloadList.length > 1 ? ` (+${downloadList.length - 1} more)` : '');
 }
 
 // Something drawn on the screen changed outside the per-second tick: re-send the layout if it needs it.
@@ -1097,6 +1140,7 @@ function updateHelpers() {
   else stopMic();
   if (settings.notifyBanner.enabled && !quitting) startNotify();
   else stopNotify();
+  applyDownloads();
   readFileText();
   const smartGame = Overlay.allPages(settings).some((page) => Overlay.SMART_NAMES.some((n, k) => page.includes(n) && settings.smartItems[k]?.when === 'game'));
   const wantGame = (overlayUses('Game Time') || settings.gameSummary.enabled || smartGame) && !quitting;
@@ -1337,6 +1381,7 @@ async function tick() {
   }
   busy = false;
   readFileText();
+  updateDownloads();
   if (Date.now() - lastDiskCheck > 30000) {
     lastDiskCheck = Date.now();
     fs.promises
@@ -1377,7 +1422,7 @@ async function tick() {
 const liveStats = () => ({
   ...stats, fanPower: lastFanPower, night: nightState(), nowPlaying, alerts: alertActive(), fanBoost,
   micMuted, locked: lockedNow(), stream: streamInfo, summary: summaryShown(), game: gameInfo(), uptime: require('os').uptime(), custom: customSensors(), banners: banners(),
-  peeking: peekPage !== null, lumina: luminaStatus, fileText: fileTextState, notifyStatus: notifStatus, autoTextColor: settings.textColorAuto ? videoColor() : null, ruleColors: ruleShown,
+  peeking: peekPage !== null, lumina: luminaStatus, fileText: fileTextState, notifyStatus: notifStatus, downloads: downloadList, autoTextColor: settings.textColorAuto ? videoColor() : null, ruleColors: ruleShown,
   fps: fpsInfo(), fpsError: fpsMeter?.running ? fpsMeter.error : '', batteries, battery: batteryShown(), page: peekPage ?? pageIndex, tempSteps, fanTune: fanTuner?.state || null
 });
 
@@ -2127,6 +2172,13 @@ function changeSettings(section, patch, { notify = false } = {}) {
     luminaWait = 0;
     setTimeout(() => luminaFollowChanged(before, settings.lumina), 0);
   }
+  if (patch.downloads) {
+    const d = { ...settings.downloads, ...patch.downloads };
+    for (const k of ['enabled', 'steam', 'windows', 'done']) d[k] = !!d[k];
+    if (!['top', 'center', 'bottom'].includes(d.placement)) d.placement = 'bottom';
+    if (!/^#[0-9a-f]{6}$/i.test(d.color || '')) d.color = '#2d6cdf';
+    patch = { ...patch, downloads: d };
+  }
   if (patch.notifyBanner) {
     const n = { ...settings.notifyBanner, ...patch.notifyBanner };
     n.apps = (Array.isArray(n.apps) ? n.apps : []).map(String).slice(0, 40);
@@ -2751,6 +2803,18 @@ app.whenReady().then(() => {
       checkAlerts();
       updateRuleColors();
       readFileText();
+      // Try the download banner: FROSTED_DOWNLOAD="Game name:seconds" counts up to 100% in that time.
+      if (process.env.FROSTED_DOWNLOAD) {
+        const [name, secs] = process.env.FROSTED_DOWNLOAD.split(':');
+        const p = Math.min(1, (Date.now() - startedAt) / 1000 / (Number(secs) || 60));
+        const total = 26e9;
+        if (p < 1) downloadList = [{ id: 'test', name, source: 'steam', done: total * p, total, percent: Math.floor(p * 100), speed: 42e6, eta: ((1 - p) * total) / 42e6 }];
+        else if (downloadList.length) {
+          downloadList = [];
+          if (settings.downloads.done) downloadReadyQueue.push(`${name} is ready to play`);
+        }
+      }
+      updateDownloads();
       luminaTick();
       win?.webContents.send('stats', { ...liveStats(), fanPower: 40 });
     }, 1000);

@@ -49,6 +49,8 @@ software is needed or included.
 - **Layout gallery:** six ready-made looks (Classic, Minimal, Gamer, Big temps, Clock only, Streamer), each shown live
   with your own stats. One click applies it, and Undo look puts your old layout back.
 - **Save a pump screenshot:** saves exactly what the pump shows, video frame and stats, as a 2240×1080 PNG.
+- **Download progress:** while a Steam game or Windows Update downloads, a bar on the pump screen shows the percentage,
+  speed and time left, and a green banner says when a game is ready to play. Or add the "Download %" stat to a page.
 - **Languages:** English, Spanish, French, German and Portuguese. Follows Windows' language, or pick one in Settings.
   Text on the pump screen stays in English.
 - **Case lighting with Lumina:** your case lights flash red during temperature alerts and when the pump stops, flash with
