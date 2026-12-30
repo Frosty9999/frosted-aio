@@ -1433,7 +1433,7 @@ let lastLayoutKey = null;
 // While any alert is on: a Windows notification (at most every 5 minutes per sensor), fans at 100% and
 // red overlay text, each optional.
 
-const alertState = { cpu: { over: 0, active: false, notified: 0 }, gpu: { over: 0, active: false, notified: 0 }, pump: { over: 0, active: false, notified: 0, seen: false } };
+const alertState = { cpu: { over: 0, active: false, notified: 0 }, gpu: { over: 0, active: false, notified: 0 }, pump: { over: 0, hot: 0, zero: 0, byHeat: false, active: false, notified: 0, seen: false } };
 const alertActive = () => Object.keys(alertState).filter((k) => alertState[k].active).map((k) => k.toUpperCase());
 
 function checkAlerts() {
@@ -1470,31 +1470,42 @@ function checkAlerts() {
 }
 
 // The pump: only once it has been seen running normally on this connection (so a cooler that doesn't report
-// pump speed never warns), then under pumpMin RPM for 10 s in a row. Clears 300 RPM above the limit.
+// pump speed never warns). Two ways to warn:
+//  - a real reading under pumpMin RPM for 10 s in a row. Clears 300 RPM above the limit.
+//  - 0 RPM. The cooler sends the same 0 when it leaves the speed out (seen on a Panorama under load), so on its
+//    own it means nothing: the CPU must also stay at PUMP_HOT for 20 s, as it does without a pump.
+const PUMP_HOT = 90;
+const PUMP_COOL = 75; // a 0 RPM warning clears here: a CPU that cools down has a working pump
 function checkPump(a) {
   const s = alertState.pump;
   const rpm = Number(stats.cooler.pumpSpeed) || 0;
+  const cpu = haveTemp ? Number(stats.cpu.temperature) || 0 : 0;
   const limit = Math.max(100, Number(a.pumpMin) || 500);
   const live = bridge?.device || uiTest;
   if (!a.enabled || !a.pump || !live) {
-    s.over = 0;
+    s.over = s.hot = s.zero = 0;
     s.active = false;
     if (!live) s.seen = false;
     return;
   }
   if (rpm >= limit + 500) s.seen = true;
   if (!s.seen) return;
-  s.over = rpm < limit ? s.over + 1 : 0;
-  if (!s.active && s.over >= 10) {
+  if (rpm > 0 && s.zero >= 10) log(`pump speed is back: ${rpm} RPM after ${s.zero} s of 0`);
+  s.zero = rpm === 0 ? s.zero + 1 : 0;
+  if (s.zero === 10) log(`pump speed reads 0 RPM (CPU ${cpu} °C, fans ${stats.cooler.fansSpeed} RPM): warning only if the CPU stays hot`);
+  s.over = rpm > 0 && rpm < limit ? s.over + 1 : 0;
+  s.hot = rpm === 0 && cpu >= PUMP_HOT ? s.hot + 1 : 0;
+  if (!s.active && (s.over >= 10 || s.hot >= 20)) {
     s.active = true;
-    log(`alert: pump at ${rpm} RPM (limit ${limit})`);
+    s.byHeat = s.over < 10;
+    log(`alert: pump at ${rpm} RPM (limit ${limit}), CPU ${cpu} °C`);
     if (a.notify && Date.now() - s.notified > 5 * 60 * 1000) {
       s.notified = Date.now();
       toast('The pump has stopped', `Pump speed is ${rpm} RPM. Check the pump's cable to the motherboard or cooler hub. Save your work: without the pump the CPU heats up fast.`);
     }
-  } else if (s.active && rpm >= limit + 300) {
+  } else if (s.active && (rpm >= limit + 300 || (s.byHeat && cpu > 0 && cpu <= PUMP_COOL))) {
     s.active = false;
-    log(`alert: pump back to ${rpm} RPM`);
+    log(`alert: pump back to ${rpm} RPM, CPU ${cpu} °C`);
   }
 }
 

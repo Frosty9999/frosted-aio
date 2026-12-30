@@ -39,6 +39,7 @@ software is needed or included.
   on automatically while a chosen game or program runs, and switches back when it closes.
 - **Temperature alerts:** a Windows notification, fans at 100% and red overlay text when the CPU or GPU stays
   over your limit. A **pump warning** does the same, with "PUMP STOPPED" on the screen, if the pump stops.
+  A 0 RPM reading only counts if the CPU stays at 90 °C or more too, because some coolers leave the speed out under load.
 - **Drive health:** a warning when Windows reports a drive failing, heavily worn or with uncorrected errors.
 - **Mic muted banner:** a red "MIC MUTED" on the pump screen while Windows' microphone is muted.
 - **Notification banner:** Windows notifications from the apps you pick (Discord, say) flash on the pump screen
